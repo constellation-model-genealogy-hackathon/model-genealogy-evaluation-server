@@ -101,7 +101,9 @@ test("organizers register and compare teams, team key rotation revokes the old k
         throw new Error("Could not find a GPT particle");
     });
     await page.mouse.move(position.x, position.y);
-    await expect(lineage.getByRole("status")).toContainText("Proof Sketches");
+    await expect(lineage.getByRole("status").locator("strong")).toHaveText(
+        /^(GSM8K|MMLU|IFEval|HumanEval|MBPP|TruthfulQA|ARC-Challenge|MMLU-Pro)$/,
+    );
     await expect(lineage.locator(".lineage-prompt")).not.toBeEmpty();
     const label = lineage.getByRole("status");
     await expect(label).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");

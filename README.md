@@ -94,4 +94,4 @@ npm test --prefix frontend
 The browser tests start the built dashboard with an isolated SQLite database and
 synthetic challenge on loopback.
 
-The landing-page model logos are from [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light). The depicted paths, datasets, and prompts are illustrative.
+The landing-page model logos are from [Lobe Icons](https://github.com/lobehub/lobe-icons/tree/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light). The paths are illustrative. The shared sample pool contains [excerpts from public benchmarks](frontend/public/assets/lineage/BENCHMARKS.md).

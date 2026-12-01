@@ -1,4 +1,5 @@
 import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { benchmarkSamples } from "./lineageSamples";
 
 const teachers = [
     { name: "GPT", logo: "gpt", color: "#16856d" },
@@ -11,30 +12,6 @@ const students = [
     { name: "Kimi", logo: "kimi" },
     { name: "Z.ai", logo: "zai" },
     { name: "Qwen", logo: "qwen" },
-];
-
-const datasets = [
-    {
-        name: "Proof Sketches",
-        prompts: [
-            "Find the smallest integer whose square ends in the digits 44.",
-            "Explain why two odd numbers always have an even sum.",
-        ],
-    },
-    {
-        name: "Constraint Writing",
-        prompts: [
-            "Write a weather report in exactly two sentences without using adjectives.",
-            "Summarize the story using only words with one syllable.",
-        ],
-    },
-    {
-        name: "Tool Decisions",
-        prompts: [
-            "Use the calendar to find a time when all three teammates are free.",
-            "Find the cheapest nonstop train and check whether the ticket is refundable.",
-        ],
-    },
 ];
 
 const teacherY = 92;
@@ -53,7 +30,7 @@ interface Stream { teacher: number; student: number }
 interface Particle extends Stream, Point {
     phase: number;
     speed: number;
-    promptIndex: number;
+    sampleIndex: number;
     bendSeed: number;
     wavePhase: number;
     waveStrength: number;
@@ -88,7 +65,7 @@ function createParticles(): Particle[] {
             ...stream,
             phase: (offset * 0.167 + index * 0.097) % 1,
             speed: 0.13 + ((index + offset * 3) % 8) * 0.013,
-            promptIndex: (index + offset) % 2,
+            sampleIndex: (index * 6 + offset) % benchmarkSamples.length,
             bendSeed: (index * 17 + offset * 29) % 97,
             wavePhase: Math.random() * 2 * Math.PI,
             waveStrength: 0.45 + Math.random() * 0.55,
@@ -140,7 +117,7 @@ export function LineageExample() {
     const particles = useRef<Particle[] | null>(null);
     const held = useRef<Selection | null>(null);
     const boardWidth = useRef(0);
-    const sampleIndex = useRef(0);
+    const inspectedCount = useRef(0);
     const dirty = useRef(true);
     const animationPaused = useRef(false);
     const [labelParticle, setLabelParticle] = useState<Particle | null>(null);
@@ -205,6 +182,7 @@ export function LineageExample() {
                         dot.phase %= 1;
                         dot.wavePhase = Math.random() * 2 * Math.PI;
                         dot.waveStrength = 0.45 + Math.random() * 0.55;
+                        dot.sampleIndex = (dot.sampleIndex + 1) % benchmarkSamples.length;
                     }
                 }
                 const point = streamPoint(dot, width);
@@ -277,17 +255,17 @@ export function LineageExample() {
         const candidates = (particles.current ?? []).filter((dot) => dot !== held.current?.particle
             && dot.phase >= 0.26 && dot.phase <= 0.73);
         if (!candidates.length) return;
-        select(candidates[sampleIndex.current++ % candidates.length], true);
+        select(candidates[inspectedCount.current++ % candidates.length], true);
     }
 
-    const sample = labelParticle ? datasets[labelParticle.teacher] : undefined;
+    const sample = labelParticle ? benchmarkSamples[labelParticle.sampleIndex] : undefined;
     const callout = labelParticle ? calloutAt(labelParticle, boardWidth.current) : undefined;
 
     return <section className="lineage" aria-label="Model lineage" aria-describedby="lineage-description" onKeyDown={(event) => {
         if (event.key === "Escape") select(null);
     }}>
         <p className="sr-only" id="lineage-description">
-            Illustrative paths and samples. Hover or tap a particle, or use the sample button.
+            Illustrative paths with samples from public benchmarks. Hover or tap a particle, or use the sample button.
         </p>
         <div className="lineage-controls">
             <button type="button" onClick={inspectSample}>Inspect a sample</button>
@@ -314,7 +292,7 @@ export function LineageExample() {
                 data-direction={callout.tipX < callout.bend.x ? "left" : "right"}
                 style={{ left: callout.left, top: callout.bend.y, width: callout.width }}>
                 <strong>{sample.name}</strong>
-                <span className="lineage-prompt">{sample.prompts[labelParticle.promptIndex]}</span>
+                <span className="lineage-prompt">{sample.prompt}</span>
             </div>}
         </div>
     </section>;
