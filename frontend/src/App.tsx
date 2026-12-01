@@ -307,7 +307,7 @@ function Guide() {
   }
 }`}</pre>
             <p>Use a probability from 0 to 1 or an object with a mean in millions of tokens and optional variance in millions squared.
-                Omitted capabilities and teachers predict zero. Use the teacher IDs allowed for that student.</p>
+                Capabilities and teachers may be omitted. Use only the teacher IDs allowed for that student.</p>
             <Notice error={manifest.error} refresh={manifest.refresh} />
             {manifest.data && <p>Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.</p>}
         </section>
