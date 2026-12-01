@@ -74,14 +74,40 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(page.getByRole("heading", { name: "Model Genealogy Hackathon" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Team sign-in" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);
-    const lineage = page.getByRole("region", { name: "Explore a model lineage" });
-    await expect(lineage.getByRole("status")).toHaveText("Reasoning in Juniper traces to Cedar and Flint.");
-    const math = lineage.getByRole("button", { name: "Math", exact: true });
-    await math.focus();
-    await math.press("Enter");
-    await expect(math).toHaveAttribute("aria-pressed", "true");
-    await expect(lineage.getByRole("status")).toHaveText("Math in Juniper traces to Flint.");
-    await expect(lineage.getByRole("listitem").filter({ hasText: "Cedar" })).toContainText("No contribution");
+    const lineage = page.getByRole("region", { name: "Model lineage" });
+    await expect(lineage.getByRole("list", { name: "Teacher models" })).toHaveText("GPTClaudeGemini");
+    await expect(lineage.getByRole("list", { name: "Student models" })).toHaveText("DeepSeekKimiZ.aiQwen");
+    const pause = lineage.getByRole("button", { name: "Pause animation" });
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "true");
+    const canvas = lineage.locator("canvas");
+    await canvas.scrollIntoViewIfNeeded();
+    const position = await canvas.evaluate((element) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error("Expected a canvas");
+        const surface = element;
+        const rect = surface.getBoundingClientRect();
+        const ratio = surface.width / rect.width;
+        const data = surface.getContext("2d")!.getImageData(0, 0, surface.width, surface.height).data;
+        for (let y = Math.ceil(160 * ratio); y < 260 * ratio; y++) {
+            for (let x = 0; x < surface.width; x++) {
+                const offset = (y * surface.width + x) * 4;
+                if (data[offset] === 103 && data[offset + 1] === 228 && data[offset + 2] === 188 && data[offset + 3] === 255) {
+                    return { x: rect.left + x / ratio, y: rect.top + y / ratio };
+                }
+            }
+        }
+        throw new Error("Could not find a GPT particle");
+    });
+    await page.mouse.move(position.x, position.y);
+    await expect(lineage.getByRole("status")).toContainText("Proof Sketches");
+    await expect(lineage.locator(".lineage-prompt")).not.toBeEmpty();
+    await pause.hover();
+    await expect(lineage.getByRole("status")).toHaveCount(0);
+    const inspect = lineage.getByRole("button", { name: "Inspect a sample" });
+    await inspect.press("Enter");
+    await expect(lineage.getByRole("status")).toBeVisible();
+    await inspect.press("Escape");
+    await expect(lineage.getByRole("status")).toHaveCount(0);
     await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Organizer sign-in" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);

@@ -148,8 +148,8 @@ button.metric-value {
     grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
     align-items: center;
     gap: clamp(2rem, 7vw, 7rem);
-    min-height: 60vh;
-    padding-block: clamp(3rem, 9vh, 7rem);
+    min-height: 49vh;
+    padding-block: clamp(2.5rem, 7vh, 5.5rem);
 }
 .splash-intro h1 { font-size: clamp(2.75rem, 7vw, 6rem); max-width: 12ch; }
 .splash-intro p { font-size: clamp(1rem, 1.9vw, 1.25rem); max-width: 36ch; margin-top: 1.2rem; color: var(--muted); }
@@ -262,66 +262,112 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
 }
 
 .lineage {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-    gap: clamp(1.25rem, 5vw, 4rem);
-    padding: clamp(1.15rem, 4vw, 3rem);
-    background: #eaf0e2;
+    overflow: hidden;
+    border: 1px solid #1e4044;
+    border-radius: 16px;
+    background: #0d2228;
+    color: #f1f5f3;
 }
-.lineage h2 { font: 500 clamp(1.6rem, 3vw, 2.5rem)/1.15 Georgia, serif; }
-.lineage-intro p { margin-block: 0.65rem 1rem; max-width: 42ch; color: var(--muted); }
-.lineage-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.lineage-controls button { background: var(--panel); color: var(--accent); font-size: 0.9rem; }
-.lineage-controls button[aria-pressed="true"] { background: var(--accent); color: white; }
-.lineage-diagram {
-    --branch-gap: 8px;
-    --branch-color: #a8b3a1;
-    display: grid;
-    grid-template-columns: minmax(0, 1.5fr) clamp(15px, 4vw, 45px) minmax(0, 1fr);
-    align-items: center;
+.lineage-header {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    padding: clamp(1.15rem, 3vw, 2.2rem) clamp(1.1rem, 3vw, 2.5rem) 0.65rem;
 }
-.lineage-teachers { list-style: none; display: grid; gap: var(--branch-gap); margin: 0; padding: 0; }
-.lineage-teachers li { height: 62px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(16px, 4vw, 45px); }
-.lineage-teachers li[data-contributes="true"] { --branch-color: var(--accent); }
-.lineage-node {
+.lineage h2 { font: 500 clamp(1.6rem, 3vw, 2.4rem)/1.1 Georgia, serif; }
+.lineage-header p { margin-top: 0.4rem; color: #a9c3c1; }
+.lineage-controls { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.lineage-controls button {
+    padding: 0.38rem 0.65rem;
+    color: #e0efeb;
+    border-color: #597879;
+    background: #17363b;
+    font-size: 0.8rem;
+}
+.lineage-controls button[aria-pressed="true"] { background: #cce5de; color: #142e31; }
+.lineage-controls button:focus-visible { outline-color: #e6ae70; }
+.lineage-board {
+    position: relative;
+    height: 414px;
+    background:
+        radial-gradient(ellipse at 50% 44%, #15383f 0%, transparent 73%),
+        radial-gradient(circle, #2b4d50 1px, transparent 1.25px) center / 19px 19px;
+}
+.lineage-board canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.lineage-tier {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #a1babb;
+}
+.lineage-tier-teacher { top: 26px; }
+.lineage-tier-student { bottom: 6px; }
+.lineage-models {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    pointer-events: none;
+}
+.lineage-models li {
+    flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    padding: 0.45rem clamp(0.45rem, 1.6vw, 1rem);
-    border: 1px solid var(--line);
+    align-items: center;
+    gap: 0.28rem;
+    font-size: clamp(0.72rem, 2.8vw, 0.88rem);
+    font-weight: 700;
+}
+.lineage-model-logo {
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    border: 2px solid #8fa9aa;
+    background: #f9fbfa;
+    box-shadow: 0 0 0 4px #18343b, 0 3px 13px #0006;
+}
+.lineage-model-logo img { object-fit: contain; }
+.lineage-models-teacher li > span:last-child {
+    position: absolute;
+    top: -22px;
+    padding-inline: 4px;
+    background: #0e2329;
+}
+.lineage-callout {
+    position: absolute;
+    pointer-events: none;
+    height: 54px;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid;
     border-radius: 8px;
-    background: var(--panel);
+    background: #10272df7;
+    box-shadow: 0 5px 20px #020d1166;
+    font-size: 0.83rem;
+    line-height: 1.3;
 }
-.lineage-node strong { font-size: 1rem; }
-.lineage-node small { font-size: 0.74rem; line-height: 1.15; }
-.lineage-teachers [data-contributes="true"] .lineage-node { border-color: #6b866e; }
-.lineage-branch { position: relative; }
-.lineage-branch::before, .lineage-branch::after {
-    content: "";
-    position: absolute;
-    right: 0;
-    top: 50%;
-    background: var(--branch-color);
+.lineage-callout strong { display: block; color: #f4faf7; }
+.lineage-prompt {
+    display: block;
+    margin-top: 0.2rem;
+    overflow: hidden;
+    white-space: nowrap;
+    color: #c6d9d7;
+    mask-image: linear-gradient(90deg, #000 49%, transparent 97%);
 }
-.lineage-branch::before { width: 100%; height: 2px; }
-.lineage-branch::after { width: 2px; height: calc(100% + var(--branch-gap)); }
-.lineage-teachers li:nth-child(2) .lineage-branch::after { display: none; }
-.lineage-teachers li:last-child .lineage-branch::after { top: auto; bottom: calc(50% - 2px); }
-.lineage-arrow { position: relative; align-self: center; border-top: 2px solid var(--accent); }
-.lineage-arrow::after {
-    content: "";
-    position: absolute;
-    right: 1px;
-    top: -6px;
-    border: solid var(--accent);
-    border-width: 0 2px 2px 0;
-    padding: 3px;
-    transform: rotate(-45deg);
-}
-.lineage-student { min-height: 66px; background: var(--accent); color: white; border-color: var(--accent); }
-.lineage-student small { color: #e2eddf; }
-@media (max-width: 750px) {
-    .lineage { grid-template-columns: minmax(0, 1fr); }
-    .lineage-diagram { max-width: 440px; }
+.lineage-caption {
+    color: #a9c3c1;
+    padding: 0.35rem 1rem 1.2rem;
+    font-size: 0.78rem;
+    text-align: center;
 }
