@@ -1,9 +1,9 @@
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 
 const teachers = [
-    { name: "GPT", logo: "gpt", color: "#67e4bc" },
-    { name: "Claude", logo: "claude", color: "#ff9c77" },
-    { name: "Gemini", logo: "gemini", color: "#91abff" },
+    { name: "GPT", logo: "gpt", color: "#16856d" },
+    { name: "Claude", logo: "claude", color: "#c45b37" },
+    { name: "Gemini", logo: "gemini", color: "#4969c2" },
 ];
 
 const students = [
@@ -50,9 +50,10 @@ interface Particle extends Stream, Point {
     phase: number;
     speed: number;
     promptIndex: number;
+    bendSeed: number;
 }
 interface Selection { particle: Particle; pinned: boolean }
-interface Callout { left: number; top: number; width: number; anchor: Point }
+interface Callout { left: number; width: number; bend: Point; tipX: number }
 
 const streams: Stream[] = teachers.flatMap((_, teacher) =>
     students.map((_, student) => ({ teacher, student })),
@@ -76,26 +77,33 @@ function createParticles(): Particle[] {
             phase: (offset * 0.167 + index * 0.097) % 1,
             speed: 0.13 + ((index + offset * 3) % 8) * 0.013,
             promptIndex: (index + offset) % 2,
+            bendSeed: (index * 17 + offset * 29) % 97,
             x: 0, y: 0,
         })),
     );
 }
 
-function calloutAt(point: Point, boardWidth: number): Callout {
-    const width = Math.min(244, boardWidth - 20);
-    const gap = 26;
-    if (point.x + gap + width <= boardWidth - 10) {
-        return { left: point.x + gap, top: point.y - 27, width, anchor: { x: point.x + gap, y: point.y } };
-    }
-    if (point.x - gap - width >= 10) {
-        return { left: point.x - gap - width, top: point.y - 27, width, anchor: { x: point.x - gap, y: point.y } };
-    }
-    const left = clamp(point.x - width / 2, 10, boardWidth - width - 10);
-    const placeBelow = point.y < 214;
-    return {
-        left, top: placeBelow ? point.y + 21 : point.y - 75, width,
-        anchor: { x: clamp(point.x, left + 12, left + width - 12), y: point.y + (placeBelow ? 21 : -21) },
-    };
+function calloutAt(particle: Particle, boardWidth: number): Callout {
+    const margin = 10;
+    const leftRoom = particle.x - margin;
+    const rightRoom = boardWidth - particle.x - margin;
+    const preferred = particle.bendSeed % 2 === 0 ? 1 : -1;
+    const preferredRoom = preferred > 0 ? rightRoom : leftRoom;
+    const direction = preferredRoom >= 160 ? preferred : rightRoom >= leftRoom ? 1 : -1;
+    const room = direction > 0 ? rightRoom : leftRoom;
+    const dx = clamp(30 + particle.bendSeed % 55, 20, room * 0.33);
+    const dy = 25 + particle.bendSeed % 43;
+    const vertical = particle.bendSeed % 4 < 2 ? -1 : 1;
+    const minY = teacherY + 43;
+    const maxY = studentY - 45;
+    const firstY = particle.y + vertical * dy;
+    const bendY = firstY >= minY && firstY <= maxY
+        ? firstY
+        : clamp(particle.y - vertical * dy, minY, maxY);
+    const bend = { x: particle.x + direction * dx, y: bendY };
+    const width = Math.min(220, room - dx);
+    const tipX = bend.x + direction * width;
+    return { left: Math.min(bend.x, tipX), width, bend, tipX };
 }
 
 function ModelNodes({ kind }: { kind: "Teacher" | "Student" }) {
@@ -204,11 +212,12 @@ export function LineageExample() {
                 context.fill();
             }
             if (selected) {
-                const { anchor } = calloutAt(selected, width);
+                const { bend, tipX } = calloutAt(selected, width);
                 context.beginPath();
                 context.moveTo(selected.x, selected.y);
-                context.lineTo(anchor.x, anchor.y);
-                context.lineWidth = 1;
+                context.lineTo(bend.x, bend.y);
+                context.lineTo(tipX, bend.y);
+                context.lineWidth = 1.25;
                 context.strokeStyle = teachers[selected.teacher].color;
                 context.stroke();
             }
@@ -247,22 +256,19 @@ export function LineageExample() {
     const sample = particle ? datasets[particle.teacher] : undefined;
     const callout = particle ? calloutAt(particle, boardWidth.current) : undefined;
 
-    return <section className="lineage" aria-labelledby="lineage-title" onKeyDown={(event) => {
+    return <section className="lineage" aria-label="Model lineage" aria-describedby="lineage-description" onKeyDown={(event) => {
         if (event.key === "Escape") select(null);
     }}>
-        <div className="lineage-header">
-            <div>
-                <h2 id="lineage-title">Model lineage</h2>
-                <p>Hover or tap a particle to inspect its dataset and prompt.</p>
-            </div>
-            <div className="lineage-controls">
-                <button type="button" onClick={inspectSample}>Inspect a sample</button>
-                <button type="button" aria-pressed={paused} onClick={() => {
-                    animationPaused.current = !animationPaused.current;
-                    dirty.current = true;
-                    setPaused(animationPaused.current);
-                }}>Pause animation</button>
-            </div>
+        <p className="sr-only" id="lineage-description">
+            Illustrative paths and samples. Hover or tap a particle, or use the sample button.
+        </p>
+        <div className="lineage-controls">
+            <button type="button" onClick={inspectSample}>Inspect a sample</button>
+            <button type="button" aria-pressed={paused} onClick={() => {
+                animationPaused.current = !animationPaused.current;
+                dirty.current = true;
+                setPaused(animationPaused.current);
+            }}>Pause animation</button>
         </div>
         <div ref={board} className="lineage-board"
             onPointerMove={(event) => {
@@ -275,16 +281,13 @@ export function LineageExample() {
                 else select(target, true);
             }}>
             <canvas ref={canvas} aria-hidden="true" />
-            <span className="lineage-tier lineage-tier-teacher">Teachers</span>
             <ModelNodes kind="Teacher" />
             <ModelNodes kind="Student" />
-            <span className="lineage-tier lineage-tier-student">Students</span>
             {particle && sample && callout && <div className="lineage-callout" role="status"
-                style={{ left: callout.left, top: callout.top, width: callout.width, borderColor: teachers[particle.teacher].color }}>
+                style={{ left: callout.left, top: callout.bend.y, width: callout.width }}>
                 <strong>{sample.name}</strong>
                 <span className="lineage-prompt">{sample.prompts[particle.promptIndex]}</span>
             </div>}
         </div>
-        <p className="lineage-caption">Illustrative paths and samples</p>
     </section>;
 }

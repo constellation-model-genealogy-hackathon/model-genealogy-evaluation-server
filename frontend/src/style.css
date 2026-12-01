@@ -261,53 +261,19 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
     .data-table th, .data-table td { padding-inline: 0.52rem; }
 }
 
-.lineage {
-    overflow: hidden;
-    border: 1px solid #1e4044;
-    border-radius: 16px;
-    background: #0d2228;
-    color: #f1f5f3;
-}
-.lineage-header {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-    padding: clamp(1.15rem, 3vw, 2.2rem) clamp(1.1rem, 3vw, 2.5rem) 0.65rem;
-}
-.lineage h2 { font: 500 clamp(1.6rem, 3vw, 2.4rem)/1.1 Georgia, serif; }
-.lineage-header p { margin-top: 0.4rem; color: #a9c3c1; }
-.lineage-controls { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-.lineage-controls button {
-    padding: 0.38rem 0.65rem;
-    color: #e0efeb;
-    border-color: #597879;
-    background: #17363b;
-    font-size: 0.8rem;
-}
-.lineage-controls button[aria-pressed="true"] { background: #cce5de; color: #142e31; }
-.lineage-controls button:focus-visible { outline-color: #e6ae70; }
-.lineage-board {
-    position: relative;
-    height: 414px;
-    background:
-        radial-gradient(ellipse at 50% 44%, #15383f 0%, transparent 73%),
-        radial-gradient(circle, #2b4d50 1px, transparent 1.25px) center / 19px 19px;
-}
-.lineage-board canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-.lineage-tier {
+.lineage { position: relative; }
+.lineage-controls {
     position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #a1babb;
+    z-index: 1;
+    left: 0.4rem;
+    top: 0;
+    display: flex;
+    gap: 0.4rem;
 }
-.lineage-tier-teacher { top: 26px; }
-.lineage-tier-student { bottom: 6px; }
+.lineage-controls:not(:focus-within) { clip-path: inset(50%); }
+.lineage-controls button { font-size: 0.8rem; }
+.lineage-board { position: relative; height: 405px; }
+.lineage-board canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .lineage-models {
     position: absolute;
     inset-inline: 0;
@@ -333,41 +299,37 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
     width: 54px;
     height: 54px;
     border-radius: 50%;
-    border: 2px solid #8fa9aa;
+    border: 2px solid #b7c4be;
     background: #f9fbfa;
-    box-shadow: 0 0 0 4px #18343b, 0 3px 13px #0006;
+    box-shadow: 0 2px 7px #23372c16;
 }
 .lineage-model-logo img { object-fit: contain; }
 .lineage-models-teacher li > span:last-child {
     position: absolute;
     top: -22px;
-    padding-inline: 4px;
-    background: #0e2329;
 }
 .lineage-callout {
     position: absolute;
+    height: 1px;
     pointer-events: none;
-    height: 54px;
-    padding: 0.45rem 0.65rem;
-    border: 1px solid;
-    border-radius: 8px;
-    background: #10272df7;
-    box-shadow: 0 5px 20px #020d1166;
     font-size: 0.83rem;
     line-height: 1.3;
 }
-.lineage-callout strong { display: block; color: #f4faf7; }
-.lineage-prompt {
-    display: block;
-    margin-top: 0.2rem;
+.lineage-callout strong {
+    position: absolute;
+    bottom: 3px;
+    max-width: 100%;
     overflow: hidden;
     white-space: nowrap;
-    color: #c6d9d7;
-    mask-image: linear-gradient(90deg, #000 49%, transparent 97%);
+    text-overflow: ellipsis;
 }
-.lineage-caption {
-    color: #a9c3c1;
-    padding: 0.35rem 1rem 1.2rem;
-    font-size: 0.78rem;
-    text-align: center;
+.lineage-prompt {
+    position: absolute;
+    top: 4px;
+    right: 0;
+    left: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    color: var(--muted);
+    mask-image: linear-gradient(90deg, #000 49%, transparent 97%);
 }

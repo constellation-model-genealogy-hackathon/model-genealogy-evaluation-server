@@ -78,7 +78,8 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(lineage.getByRole("list", { name: "Teacher models" })).toHaveText("GPTClaudeGemini");
     await expect(lineage.getByRole("list", { name: "Student models" })).toHaveText("DeepSeekKimiZ.aiQwen");
     const pause = lineage.getByRole("button", { name: "Pause animation" });
-    await pause.click();
+    await pause.focus();
+    await pause.press("Enter");
     await expect(pause).toHaveAttribute("aria-pressed", "true");
     const canvas = lineage.locator("canvas");
     await canvas.scrollIntoViewIfNeeded();
@@ -91,7 +92,7 @@ test("organizers register and compare teams, team key rotation revokes the old k
         for (let y = Math.ceil(160 * ratio); y < 260 * ratio; y++) {
             for (let x = 0; x < surface.width; x++) {
                 const offset = (y * surface.width + x) * 4;
-                if (data[offset] === 103 && data[offset + 1] === 228 && data[offset + 2] === 188 && data[offset + 3] === 255) {
+                if (data[offset] === 22 && data[offset + 1] === 133 && data[offset + 2] === 109 && data[offset + 3] === 255) {
                     return { x: rect.left + x / ratio, y: rect.top + y / ratio };
                 }
             }
@@ -101,7 +102,15 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await page.mouse.move(position.x, position.y);
     await expect(lineage.getByRole("status")).toContainText("Proof Sketches");
     await expect(lineage.locator(".lineage-prompt")).not.toBeEmpty();
-    await pause.hover();
+    const label = lineage.getByRole("status");
+    await expect(label).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    expect(await label.evaluate((element) => {
+        const lineY = element.getBoundingClientRect().top;
+        const title = element.querySelector("strong")!.getBoundingClientRect();
+        const prompt = element.querySelector(".lineage-prompt")!.getBoundingClientRect();
+        return title.bottom < lineY && prompt.top > lineY;
+    })).toBe(true);
+    await page.getByLabel("API key").hover();
     await expect(lineage.getByRole("status")).toHaveCount(0);
     const inspect = lineage.getByRole("button", { name: "Inspect a sample" });
     await inspect.press("Enter");
