@@ -134,7 +134,7 @@ button.metric-value {
     text-underline-offset: 0.15em;
 }
 .cooldown { background: #e8eedc; }
-.private-scores {
+.secondary-scores {
     margin-bottom: 1.2rem;
     display: flex;
     flex-wrap: wrap;
@@ -237,7 +237,6 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
 .rounding { display: inline-flex; gap: 2px; }
 .rounding i { display: inline-block; width: 14px; height: 12px; background: #bdd8c8; border-radius: 2px; }
 .rounding i + i { border-radius: 7px; }
-.help-text { margin-top: 0.55rem; font-size: 0.8rem; }
 
 @media (max-width: 950px) {
     .wrap { width: calc(100% - 42px); }
@@ -337,3 +336,11 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
     color: var(--muted);
     mask-image: linear-gradient(90deg, #000 49%, transparent 97%);
 }
+
+.chart-legend { display: flex; flex-wrap: wrap; list-style: none; padding: 0; margin: 0 0 0.9rem; gap: 0.4rem; }
+.chart-legend button { display: inline-flex; gap: 0.45rem; align-items: center; text-align: left; }
+.chart-legend button[aria-pressed="false"] { opacity: 0.6; }
+.chart-swatch { width: 0.7rem; height: 0.7rem; border-radius: 50%; flex: none; }
+.chart-description { font-size: 0.88rem; color: var(--muted); margin-bottom: 0.25rem; }
+.score-chart { display: block; width: 100%; height: 300px; }
+.chart-point { font-size: 0.85rem; min-height: 1.4em; }

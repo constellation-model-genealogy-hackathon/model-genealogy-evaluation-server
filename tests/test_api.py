@@ -95,6 +95,18 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     assert standings[0]["id"] == team["id"]
     assert standings[0]["best_private_score"] is not None
     assert standings[1]["best_private_score"] is None
+    assert "score_history" not in standings[0]
+    query = "/v1/admin/standings?history=true"
+    assert client.get(query).status_code == 401
+    assert client.get(query, headers=auth(team["api_key"])).status_code == 403
+    history = client.get(query, headers=auth(ADMIN)).json()["items"]
+    assert history[0]["score_history"] == [
+        {
+            "submitted_at": result["submission"]["submitted_at"],
+            "score": standings[0]["latest_private_score"],
+        }
+    ]
+    assert history[1]["score_history"] == []
     assert client.get("/v1/live-results").json() == {
         "best_public_scores": [result["best_public_score"]]
     }
@@ -205,6 +217,9 @@ def test_team_rename_archive_and_results(service):
     assert client.delete(path, headers=auth(ADMIN)).status_code == 204
     assert client.get("/v1/me", headers=headers).status_code == 401
     assert client.get("/v1/live-results").json() == {"best_public_scores": []}
+    assert client.get("/v1/admin/standings?history=true", headers=auth(ADMIN)).json() == {
+        "items": []
+    }
     kept = client.get(path + "/dashboard", headers=auth(ADMIN)).json()
     assert len(kept["history"]) == 1
     assert kept["team"]["api_key"] is None

@@ -249,8 +249,10 @@ def create_app(
         return {"best_public_scores": store.public_results()}
 
     @app.get("/v1/admin/standings")
-    def standings(actor: Annotated[Principal, Depends(principal)]) -> dict[str, object]:
-        return {"items": store.standings(actor)}
+    def standings(
+        actor: Annotated[Principal, Depends(principal)], history: bool = False
+    ) -> dict[str, object]:
+        return {"items": store.standings(actor, include_history=history)}
 
     @app.get("/", include_in_schema=False)
     @app.get("/dashboard", include_in_schema=False)

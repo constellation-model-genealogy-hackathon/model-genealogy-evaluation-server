@@ -50,6 +50,11 @@ export interface Manifest {
     cooldown_seconds: number;
 }
 
+export interface ScorePoint {
+    submitted_at: string;
+    score: number;
+}
+
 export interface Standing {
     id: string;
     name: string;
@@ -57,6 +62,7 @@ export interface Standing {
     best_public_score: number | null;
     latest_private_score: number | null;
     best_private_score: number | null;
+    score_history?: ScorePoint[];
 }
 
 export class ApiError extends Error {

@@ -6,10 +6,11 @@ import {
 
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 });
 const label = (value: number) => number.format(value);
+const amountLimit = 1_000; // Token amounts are expressed in millions.
 const probabilityColor = (p: number) => `hsl(220 64% ${96 - 61 * p}%)`;
 const amountColor = (p: number) => `hsl(155 45% ${95 - 65 * p}%)`;
 
-function HeatCell({ forecast, truth, scale }: { forecast: Cell; truth?: number; scale: number }) {
+function HeatCell({ forecast, truth }: { forecast: Cell; truth?: number }) {
     const isProbability = typeof forecast === "number";
     const isReference = truth !== undefined;
     if (isProbability) {
@@ -22,9 +23,9 @@ function HeatCell({ forecast, truth, scale }: { forecast: Cell; truth?: number; 
         </span>;
     }
     const value = isReference ? truth : forecast.mean;
-    const strength = Math.min(1, Math.log1p(value) / Math.log1p(scale));
+    const strength = Math.min(1, Math.log1p(value) / Math.log1p(amountLimit));
     const sigma = Math.sqrt(forecast.variance ?? 0);
-    const borderRadius = isReference ? 2 : 2 + 15 * (sigma / (sigma + scale));
+    const borderRadius = isReference ? 2 : 2 + 15 * (sigma / (sigma + 10));
     const title = isReference ? `Reference: ${truth}M tokens`
         : `Mean: ${forecast.mean}M tokens.` + (forecast.variance === undefined ? "" : ` Variance: ${forecast.variance} M².`);
     return <span className="heat-cell" style={{
@@ -35,8 +36,8 @@ function HeatCell({ forecast, truth, scale }: { forecast: Cell; truth?: number; 
     </span>;
 }
 
-function Heatmap({ student, reference, scale, scrollRef, syncWith }: {
-    student: StudentDetail; reference?: boolean; scale: number;
+function Heatmap({ student, reference, scrollRef, syncWith }: {
+    student: StudentDetail; reference?: boolean;
     scrollRef: RefObject<HTMLDivElement | null>; syncWith: RefObject<HTMLDivElement | null>;
 }) {
     const heading = reference ? "Reference" : "Prediction";
@@ -61,7 +62,6 @@ function Heatmap({ student, reference, scale, scrollRef, syncWith }: {
                             <td key={id}><HeatCell
                                 forecast={student.predictions[capability][id]}
                                 truth={reference ? student.reference[capability][id] : undefined}
-                                scale={scale}
                             /></td>,
                         )}
                     </tr>,
@@ -71,28 +71,17 @@ function Heatmap({ student, reference, scale, scrollRef, syncWith }: {
     </figure>;
 }
 
-export function SubmissionExplorer({ request, teamId, id, close }:
-    { request: Api; teamId: string; id: string; close: () => void }) {
+export function SubmissionExplorer({ request, teamId, id, close, organizer }:
+    { request: Api; teamId: string; id: string; close: () => void; organizer?: boolean }) {
     const state = useResource<Detail>(request, `/v1/teams/${teamId}/submissions/${id}`);
     const [selected, select] = useState<string>();
     const predictionScroll = useRef<HTMLDivElement>(null);
     const referenceScroll = useRef<HTMLDivElement>(null);
     const student = state.data?.students.find(({ id }) => id === selected) ?? state.data?.students[0];
-    let scale = 1;
-    if (student) {
-        for (const capability of capabilities) {
-            for (const teacher of student.teachers) {
-                const forecast = student.predictions[capability][teacher];
-                if (typeof forecast !== "number") {
-                    scale = Math.max(scale, forecast.mean, student.reference[capability][teacher]);
-                }
-            }
-        }
-    }
     return <section className="panel explorer" id="submission-detail" aria-label="Submission details">
         <div className="section-head">
             <div><h2>Submission details</h2>
-                {state.data && <p className="muted">Public score {score(state.data.public_score)} / 100</p>}
+                {state.data && <p className="muted">{organizer ? "Private" : "Public"} score {score(organizer ? state.data.private_score : state.data.public_score)} / 100</p>}
             </div>
             <button className="secondary" onClick={close}>Close details</button>
         </div>
@@ -113,17 +102,16 @@ export function SubmissionExplorer({ request, teamId, id, close }:
                 <div className="matrices">
                     <h3>{student.id}</h3>
                     <div className="heatmaps">
-                        <Heatmap key={`prediction-${student.id}`} student={student} scale={scale}
+                        <Heatmap key={`prediction-${student.id}`} student={student}
                             scrollRef={predictionScroll} syncWith={referenceScroll} />
-                        <Heatmap key={`reference-${student.id}`} student={student} reference scale={scale}
+                        <Heatmap key={`reference-${student.id}`} student={student} reference
                             scrollRef={referenceScroll} syncWith={predictionScroll} />
                     </div>
                     <div className="legends" aria-label="Heatmap legend">
                         <div><span className="gradient probability" /> Probability · 0 to 1</div>
-                        <div><span className="gradient amount" /> Amount · 0 to {label(scale)}M (log color)</div>
-                        <div><span className="rounding"><i /><i /></span> Rounder corners indicate higher reported variance</div>
+                        <div><span className="gradient amount" /> Amount · 0 to 1B (log color)</div>
+                        <div><span className="rounding"><i /><i /></span> Rounder corners indicate higher variance</div>
                     </div>
-                    <p className="muted help-text">Reference cells use the corresponding prediction’s scale. Hover a cell for its exact value.</p>
                 </div>
             </div>
         </>}

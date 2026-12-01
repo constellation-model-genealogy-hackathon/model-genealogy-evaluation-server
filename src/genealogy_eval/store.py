@@ -466,7 +466,23 @@ class Store:
                 )
             ]
 
-    def standings(self, principal: Principal) -> list[dict[str, object]]:
+    def standings(
+        self, principal: Principal, *, include_history: bool = False
+    ) -> list[dict[str, object]]:
         principal.require_admin()
         with self.transaction() as db:
-            return [dict(row) for row in db.execute(STANDINGS)]
+            items = [dict(row) for row in db.execute(STANDINGS)]
+            if include_history:
+                histories: dict[str, list[dict[str, object]]] = {item["id"]: [] for item in items}
+                rows = db.execute(
+                    "SELECT s.team_id, s.submitted_at, s.private_score FROM submissions s "
+                    "JOIN teams t ON t.id = s.team_id WHERE t.archived_at IS NULL "
+                    "ORDER BY s.submitted_at, s.rowid"
+                )
+                for row in rows:
+                    histories[row["team_id"]].append(
+                        {"submitted_at": iso(row["submitted_at"]), "score": row["private_score"]}
+                    )
+                for item in items:
+                    item["score_history"] = histories[item["id"]]
+            return items

@@ -47,6 +47,9 @@ test("live team dashboard renders both heatmap encodings, and shows public stude
     const reference = page.getByRole("table", { name: "Reference heatmap" });
     await expect(prediction).toBeVisible();
     await expect(reference).toBeVisible();
+    await expect(page.getByText("Amount · 0 to 1B (log color)")).toBeVisible();
+    await expect(page.getByText("Rounder corners indicate higher variance")).toBeVisible();
+    await expect(page.getByText(/Reference cells use/)).toHaveCount(0);
     await expect(prediction.getByTitle("Mean: 6M tokens.", { exact: true })).toBeVisible();
     const amount = prediction.getByTitle("Mean: 10M tokens. Variance: 4 M².");
     const probability = prediction.getByTitle("P(distilled) = 0.15", { exact: true });
@@ -152,14 +155,77 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(participant.getByRole("button", { name: "Copy API key" })).toBeVisible();
     const updated = await request.get(`/v1/teams/${team.id}`, { headers: auth(adminKey) });
     await submit(request, (await updated.json()).api_key);
+    await expect(page.getByRole("heading", { name: "Latest private score" })).toBeVisible();
     await page.getByRole("link", { name: "Compare teams" }).click();
     await expect(page.getByRole("columnheader", { name: "Best private" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "Lineage group" })).toContainText("91.553");
-    await participant.getByRole("link", { name: "Results", exact: true }).click();
-    await expect(participant.getByRole("heading", { name: "Public results" })).toBeVisible();
-    await expect(participant.getByRole("table")).toContainText("91.553");
+    await expect(participant.getByRole("link", { name: "Results", exact: true })).toHaveCount(0);
+    await participant.getByRole("link", { name: "Score history" }).click();
+    await expect(participant.getByRole("heading", { name: "Score history" })).toBeVisible();
+    await expect(participant.getByRole("img", { name: /Score over time, 1 submission, 1 record high/ })).toBeVisible();
+    await expect(participant.getByRole("table")).toHaveCount(0);
     await expect(participant.getByText("Lineage group")).toHaveCount(0);
     await participant.getByRole("button", { name: "Sign out" }).click();
     await expect(participant.getByRole("heading", { name: "Team sign-in" })).toBeVisible();
     await expect(participant.getByRole("navigation")).toHaveCount(0);
+});
+
+
+test("comparison connects record highs and recalculates when a team is hidden", async ({ page }) => {
+    const item = (id: string, name: string, scores: [number, number][]) => ({
+        id, name,
+        latest_private_score: scores.at(-1)![1],
+        best_private_score: Math.max(...scores.map(([, score]) => score)),
+        latest_public_score: 12,
+        best_public_score: 13,
+        score_history: scores.map(([minute, score]) => ({
+            submitted_at: new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString(), score,
+        })),
+    });
+    await page.route("**/v1/admin/standings?history=true", (route) => route.fulfill({
+        json: { items: [
+            item("a", "Aster", [[0, 2], [30, 1], [60, 4]]),
+            item("z", "Zinnia", [[15, 3], [75, 5]]),
+        ] },
+    }));
+    await page.addInitScript(() => {
+        const trace = { line: [] as number[][], points: [] as number[][] };
+        Object.assign(window, { chartTrace: trace });
+        const prototype = CanvasRenderingContext2D.prototype;
+        let path: number[][] = [];
+        const begin = prototype.beginPath;
+        const move = prototype.moveTo;
+        const line = prototype.lineTo;
+        const arc = prototype.arc;
+        const stroke = prototype.stroke;
+        prototype.beginPath = function () { path = []; return begin.call(this); };
+        prototype.moveTo = function (x, y) { path.push([x, y]); return move.call(this, x, y); };
+        prototype.lineTo = function (x, y) { path.push([x, y]); return line.call(this, x, y); };
+        prototype.arc = function (...args) {
+            if (args[2] === 5) trace.points.push(args.slice(0, 2) as number[]);
+            return arc.apply(this, args);
+        };
+        prototype.stroke = function (...args: [] | [Path2D]) {
+            if (this.lineWidth === 2 && this.strokeStyle === "#26352d") {
+                trace.line = path;
+                trace.points = [];
+            }
+            return Reflect.apply(stroke, this, args);
+        };
+    });
+    await page.goto("/compare");
+    await signIn(page, adminKey);
+    const legend = page.getByRole("list", { name: "Teams ranked by best private score" });
+    await expect(legend.getByRole("button").first()).toContainText("Zinnia");
+    await expect(page.getByRole("img", { name: /5 submissions, 4 record highs/ })).toBeVisible();
+    const zinnia = legend.getByRole("button", { name: /Zinnia/ });
+    await zinnia.click();
+    await expect(zinnia).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("img", { name: /3 submissions, 2 record highs/ })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+        const trace = (window as Window & { chartTrace?: { line: number[][]; points: number[][] } }).chartTrace;
+        return trace?.points.length === 3 && JSON.stringify(trace.line) === JSON.stringify([trace.points[0], trace.points[2]]);
+    })).toBe(true);
+    await zinnia.click();
+    await expect(page.getByRole("img", { name: /5 submissions, 4 record highs/ })).toBeVisible();
 });

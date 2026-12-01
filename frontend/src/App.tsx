@@ -5,6 +5,7 @@ import {
 } from "./api";
 import { SubmissionExplorer } from "./Heatmaps";
 import { LineageExample } from "./LineageExample";
+import { ScoreHistory, type ScoreSeries } from "./ScoreHistory";
 
 type Session = { key: string; identity: Identity; id: number };
 type Visit = (href: string) => void;
@@ -167,7 +168,10 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     const { team, latest, history } = data;
     const isAdmin = session.identity.role === "admin";
     const activeKey = isAdmin ? team.api_key : session.key;
-    const best = data.best_public_score == null ? undefined : history.find((item) => item.public_score === data.best_public_score);
+    const primary = isAdmin ? "private" : "public";
+    const scoreField = isAdmin ? "private_score" : "public_score";
+    const bestScore = isAdmin ? data.best_private_score : data.best_public_score;
+    const best = bestScore == null ? undefined : history.find((item) => item[scoreField] === bestScore);
     return <>
         <div className="page-intro workspace-intro">
             <div><h1>{team.name}</h1><p>{team.archived_at ? "Archived team" : "Team dashboard"}</p></div>
@@ -176,16 +180,16 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
         <Notice error={resource.error} refresh={resource.refresh} />
         <div className="metrics">
             <section className="metric">
-                <h2>Latest public score</h2>
-                {latest ? <button className="metric-value" onClick={() => inspect(latest)} aria-label="Explore latest public score">
-                    {score(latest.public_score)}
+                <h2>Latest {primary} score</h2>
+                {latest ? <button className="metric-value" onClick={() => inspect(latest)} aria-label={`Explore latest ${primary} score`}>
+                    {score(latest[scoreField])}
                 </button> : <div className="metric-value">—</div>}
                 <small>{latest ? dateTime(latest.submitted_at) : "Awaiting first submission"}</small>
             </section>
             <section className="metric">
-                <h2>Best public score</h2>
-                {best ? <button className="metric-value" onClick={() => inspect(best)} aria-label="Explore best public score">
-                    {score(data.best_public_score)}
+                <h2>Best {primary} score</h2>
+                {best ? <button className="metric-value" onClick={() => inspect(best)} aria-label={`Explore best ${primary} score`}>
+                    {score(bestScore)}
                 </button> : <div className="metric-value">—</div>}
                 <small>Out of 100 points</small>
             </section>
@@ -196,9 +200,9 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
                 <small>One submission every 30 minutes</small>
             </section>
         </div>
-        {isAdmin && <p className="private-scores">
-            Private scores <span>Latest <strong>{score(latest?.private_score)}</strong></span>
-            <span>Best <strong>{score(data.best_private_score)}</strong></span>
+        {isAdmin && <p className="secondary-scores">
+            Public scores <span>Latest <strong>{score(latest?.public_score)}</strong></span>
+            <span>Best <strong>{score(data.best_public_score)}</strong></span>
         </p>}
         <section className="panel">
             <div className="section-head">
@@ -208,19 +212,19 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
             {history.length === 0 ? <p>No submissions yet.{!isAdmin && <> <Link href="/guide" visit={visit}>Read the submission guide</Link>.</>}</p> :
                 <div className="table-scroll">
                     <table className="data-table">
-                        <thead><tr><th scope="col">Submitted</th><th scope="col">Public score</th>
-                            {isAdmin && <th scope="col">Private score</th>}<th scope="col">Details</th></tr></thead>
+                        <thead><tr><th scope="col">Submitted</th><th scope="col">{isAdmin ? "Private" : "Public"} score</th>
+                            {isAdmin && <th scope="col">Public score</th>}<th scope="col">Details</th></tr></thead>
                         <tbody>{history.map((item) => <tr key={item.id}>
                             <td><time dateTime={item.submitted_at}>{dateTime(item.submitted_at)}</time></td>
-                            <td><button className="text-button" onClick={() => inspect(item)}>{score(item.public_score)}</button></td>
-                            {isAdmin && <td>{score(item.private_score)}</td>}
+                            <td><button className="text-button" onClick={() => inspect(item)}>{score(item[scoreField])}</button></td>
+                            {isAdmin && <td>{score(item.public_score)}</td>}
                             <td><button className="secondary" aria-pressed={selected === item.id} onClick={() => inspect(item)}>View predictions</button></td>
                         </tr>)}</tbody>
                     </table>
                 </div>}
         </section>
         {selected && <SubmissionExplorer
-            key={selected} request={request} teamId={teamId} id={selected} close={() => select(undefined)}
+            key={selected} request={request} teamId={teamId} id={selected} organizer={isAdmin} close={() => select(undefined)}
         />}
         {!team.archived_at && <details className="panel team-settings">
             <summary>Team settings</summary>
@@ -266,37 +270,61 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     </>;
 }
 
-function Results({ request, admin, visit }: { request: Api; admin: boolean; visit: Visit }) {
-    const resource = useResource<{ best_public_scores?: number[]; items?: Standing[] }>(
-        request, admin ? "/v1/admin/standings" : "/v1/live-results", 30_000,
+function TeamScoreHistory({ request, teamId }: { request: Api; teamId: string }) {
+    const resource = useResource<Dashboard>(request, `${teamPath(teamId)}/dashboard`, 10_000);
+    const series: ScoreSeries[] = resource.data ? [{
+        id: teamId,
+        name: resource.data.team.name,
+        best: resource.data.best_public_score ?? 0,
+        points: resource.data.history.map((item) => ({ submitted_at: item.submitted_at, score: item.public_score })),
+    }] : [];
+    return <>
+        <div className="page-intro"><h1>Score history</h1><p>Your public scores over time.</p></div>
+        <section className="panel">
+            <div className="section-head"><h2>Public scores</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
+            <Notice error={resource.error} />
+            {!resource.data && !resource.error && <p role="status">Loading score history…</p>}
+            {resource.data && <ScoreHistory series={series} />}
+        </section>
+    </>;
+}
+
+function OrganizerResults({ request, compare, visit }: { request: Api; compare: boolean; visit: Visit }) {
+    const resource = useResource<{ items: Standing[] }>(
+        request, compare ? "/v1/admin/standings?history=true" : "/v1/admin/standings", 30_000,
+    );
+    const items = resource.data?.items ?? [];
+    const series: ScoreSeries[] = items.flatMap((team) =>
+        team.best_private_score != null && team.score_history?.length ? [{
+            id: team.id,
+            name: team.name,
+            best: team.best_private_score,
+            points: team.score_history,
+        }] : [],
     );
     return <>
-        <div className="page-intro"><h1>{admin ? "Compare teams" : "Public results"}</h1>
-            <p>{admin ? "Active teams ordered by best private score." : "Practice standings from each active team’s best public-set score."}</p></div>
-        <section className="panel">
-            <div className="section-head"><h2>Standings</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
-            <Notice error={resource.error} />
-            {!resource.data && !resource.error && <p role="status">Loading standings…</p>}
-            {resource.data?.best_public_scores?.length === 0 && <p>No submissions yet.</p>}
-            {resource.data?.items?.length === 0 && <p>No active teams.</p>}
-            <div className="table-scroll">
-                {!!resource.data?.best_public_scores?.length && <table className="data-table">
-                    <thead><tr><th scope="col">Rank</th><th scope="col">Best public score</th></tr></thead>
-                    <tbody>{resource.data.best_public_scores.map((value, index, results) =>
-                        <tr key={index}><td>{results.indexOf(value) + 1}</td><td>{score(value)}</td></tr>,
-                    )}</tbody>
-                </table>}
-                {!!resource.data?.items?.length && <table className="data-table">
-                    <thead><tr><th scope="col">Team</th><th scope="col">Latest public</th><th scope="col">Best public</th>
-                        <th scope="col">Latest private</th><th scope="col">Best private</th></tr></thead>
-                    <tbody>{resource.data.items.map((team) => <tr key={team.id}>
+        <div className="page-intro"><h1>{compare ? "Compare teams" : "Results"}</h1>
+            <p>{compare ? "Private scores across active teams." : "Active teams ordered by best private score."}</p></div>
+        <Notice error={resource.error} />
+        {!resource.data && !resource.error && <p role="status">Loading results…</p>}
+        {compare && resource.data && <section className="panel">
+            <div className="section-head"><h2>Private scores over time</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
+            <ScoreHistory series={series} compare />
+        </section>}
+        {resource.data && <section className="panel">
+            <div className="section-head"><h2>Standings</h2>{!compare && <button className="secondary" onClick={resource.refresh}>Refresh</button>}</div>
+            {!items.length ? <p>No active teams.</p> : <div className="table-scroll">
+                <table className="data-table">
+                    <thead><tr><th scope="col">Team</th><th scope="col">Latest private</th><th scope="col">Best private</th>
+                        <th scope="col">Latest public</th><th scope="col">Best public</th></tr></thead>
+                    <tbody>{items.map((team) => <tr key={team.id}>
                         <th scope="row"><Link href={teamHref(team.id)} visit={visit}>{team.name}</Link></th>
-                        <td>{score(team.latest_public_score)}</td><td>{score(team.best_public_score)}</td>
                         <td>{score(team.latest_private_score)}</td><td>{score(team.best_private_score)}</td>
+                        <td>{score(team.latest_public_score)}</td><td>{score(team.best_public_score)}</td>
                     </tr>)}</tbody>
-                </table>}
-            </div>
-        </section>
+                </table>
+            </div>}
+        </section>}
     </>;
 }
 
@@ -398,18 +426,19 @@ export function App() {
     const routes = [
         ...(admin ? [["/admin", "Teams"], ["/compare", "Compare teams"]] : []),
         ...(!admin || teamId ? [[admin && teamId ? teamHref(teamId) : "/dashboard", "Dashboard"]] : []),
-        ["/results", "Results"],
+        ["/results", admin ? "Results" : "Score history"],
         ...(!admin ? [["/guide", "API guide"]] : []),
     ];
-    const publicPage = pathname === "/guide" || pathname === "/results";
+    const publicPage = pathname === "/guide";
     let view: ReactNode;
     if (pathname === "/guide") view = <Guide />;
-    else if (pathname === "/results") view = <Results key="results" request={publicApi} admin={false} visit={visit} />;
     else if (!session) view = <Login signIn={signIn} busy={!!login.busy} error={login.error} organizer={pathname === "/admin" || pathname === "/compare"} />;
     else if (admin && (pathname === "/admin" || (pathname === "/dashboard" && !teamId))) {
         view = <Admin request={request} visit={visit} />;
-    } else if (admin && pathname === "/compare") {
-        view = <Results key={session.id} request={request} admin visit={visit} />;
+    } else if (admin && (pathname === "/compare" || pathname === "/results")) {
+        view = <OrganizerResults key={`${session.id}:${pathname}`} request={request} compare={pathname === "/compare"} visit={visit} />;
+    } else if (pathname === "/results" && teamId) {
+        view = <TeamScoreHistory key={session.id} request={request} teamId={teamId} />;
     } else if (pathname === "/dashboard" && teamId) {
         view = <Workspace key={`${session.id}:${teamId}`} request={request} session={session} teamId={teamId} visit={visit}
             suspendRevocation={(paused) => {
