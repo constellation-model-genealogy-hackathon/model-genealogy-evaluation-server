@@ -73,6 +73,20 @@ small, .muted { color: var(--muted); }
 .site-header { background: var(--panel); border-bottom: 1px solid var(--line); }
 .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem; min-height: 75px; }
 .header-inner a { text-decoration: none; color: var(--ink); }
+.header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+.organizer-header {
+    --ink: #193447;
+    --accent: #284e65;
+    background: #e4edf4;
+    border-color: #c0d3df;
+}
+.organizer-label {
+    padding-left: 0.75rem;
+    border-left: 1px solid #a1b8c8;
+    color: #2e536a;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
 .brand { display: inline-flex; align-items: center; gap: 0.65rem; font-weight: 700; }
 .mark {
     display: grid;

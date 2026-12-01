@@ -87,9 +87,14 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(page.getByRole("navigation")).toHaveCount(0);
     await signIn(page, adminKey);
     await expect(page.getByRole("navigation")).toBeVisible();
+    const header = page.getByRole("banner");
+    await expect(header).toHaveCSS("background-color", "rgb(228, 237, 244)");
+    await expect(header.getByText("Organizer", { exact: true })).toBeVisible();
+    await expect(header.getByRole("link", { name: "API guide" })).toHaveCount(0);
     await page.getByLabel("Team name").fill("Lineage group");
     await page.getByRole("button", { name: "Create team" }).click();
     await expect(page.getByRole("heading", { name: "Lineage group" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Read the submission guide" })).toHaveCount(0);
     const teams = await request.get("/v1/teams", { headers: auth(adminKey) });
     const team = (await teams.json()).items.find(({ name }: { name: string }) => name === "Lineage group");
     const participant = await context.newPage();

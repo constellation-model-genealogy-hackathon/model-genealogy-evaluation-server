@@ -205,7 +205,7 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
                 <h2>Submission history</h2>
                 <button className="secondary" onClick={resource.refresh}>Refresh</button>
             </div>
-            {history.length === 0 ? <p>No submissions yet. <Link href="/guide" visit={visit}>Read the submission guide</Link>.</p> :
+            {history.length === 0 ? <p>No submissions yet.{!isAdmin && <> <Link href="/guide" visit={visit}>Read the submission guide</Link>.</>}</p> :
                 <div className="table-scroll">
                     <table className="data-table">
                         <thead><tr><th scope="col">Submitted</th><th scope="col">Public score</th>
@@ -398,7 +398,8 @@ export function App() {
     const routes = [
         ...(admin ? [["/admin", "Teams"], ["/compare", "Compare teams"]] : []),
         ...(!admin || teamId ? [[admin && teamId ? teamHref(teamId) : "/dashboard", "Dashboard"]] : []),
-        ["/results", "Results"], ["/guide", "API guide"],
+        ["/results", "Results"],
+        ...(!admin ? [["/guide", "API guide"]] : []),
     ];
     const publicPage = pathname === "/guide" || pathname === "/results";
     let view: ReactNode;
@@ -425,11 +426,14 @@ export function App() {
     }
     return <>
         <a className="skip" href="#main">Skip to content</a>
-        {(session || publicPage) && <header className="site-header">
+        {(session || publicPage) && <header className={admin ? "site-header organizer-header" : "site-header"}>
             <div className="wrap header-inner">
-                <Link href={admin ? "/admin" : "/dashboard"} visit={visit}>
-                    <span className="brand"><span className="mark" aria-hidden="true">↳</span>Model Genealogy Hackathon</span>
-                </Link>
+                <div className="header-brand">
+                    <Link href={admin ? "/admin" : "/dashboard"} visit={visit}>
+                        <span className="brand"><span className="mark" aria-hidden="true">↳</span>Model Genealogy Hackathon</span>
+                    </Link>
+                    {admin && <span className="organizer-label">Organizer</span>}
+                </div>
                 {session && <nav aria-label="Main navigation">
                     {routes.map(([href, label]) => <Link key={href} href={href} visit={visit}
                         current={href.split("?")[0] === pathname || (admin && pathname === "/dashboard" && !teamId && href === "/admin")}>{label}</Link>)}
