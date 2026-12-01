@@ -304,16 +304,25 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
     box-shadow: 0 2px 7px #23372c16;
 }
 .lineage-model-logo img { object-fit: contain; }
-.lineage-models-teacher li > span:last-child {
-    position: absolute;
-    top: -22px;
-}
 .lineage-callout {
     position: absolute;
     height: 1px;
     pointer-events: none;
     font-size: 0.83rem;
     line-height: 1.3;
+    animation: lineage-reveal-right 210ms ease-out both;
+}
+.lineage-callout[data-direction="left"] { animation-name: lineage-reveal-left; }
+@keyframes lineage-reveal-right {
+    from { clip-path: inset(-24px 100% -24px 0); }
+    to { clip-path: inset(-24px 0 -24px 0); }
+}
+@keyframes lineage-reveal-left {
+    from { clip-path: inset(-24px 0 -24px 100%); }
+    to { clip-path: inset(-24px 0 -24px 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .lineage-callout { animation: none; }
 }
 .lineage-callout strong {
     position: absolute;

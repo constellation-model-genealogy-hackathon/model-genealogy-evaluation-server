@@ -77,6 +77,7 @@ test("organizers register and compare teams, team key rotation revokes the old k
     const lineage = page.getByRole("region", { name: "Model lineage" });
     await expect(lineage.getByRole("list", { name: "Teacher models" })).toHaveText("GPTClaudeGemini");
     await expect(lineage.getByRole("list", { name: "Student models" })).toHaveText("DeepSeekKimiZ.aiQwen");
+    await expect(lineage.locator(".lineage-models .sr-only")).toHaveCount(7);
     const pause = lineage.getByRole("button", { name: "Pause animation" });
     await pause.focus();
     await pause.press("Enter");
