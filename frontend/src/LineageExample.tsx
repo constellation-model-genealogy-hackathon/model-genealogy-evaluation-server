@@ -22,6 +22,7 @@ const hoverRadius = 21;
 const releaseDelay = 500;
 const accelerationDuration = 800;
 const leaderDuration = 260;
+const particlesPerStream = 3;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 const nodeCenter = (index: number, count: number) => (index + 0.5) / count;
 
@@ -43,8 +44,7 @@ const streams: Stream[] = teachers.flatMap((_, teacher) =>
     students.map((_, student) => ({ teacher, student })),
 );
 
-function streamPoint(particle: Particle, width: number): Point {
-    const progress = particle.phase;
+function streamPoint(particle: Particle, width: number, progress = particle.phase): Point {
     const from = nodeCenter(particle.teacher, teachers.length);
     const to = nodeCenter(particle.student, students.length);
     const eased = progress * progress * (3 - 2 * progress);
@@ -61,11 +61,11 @@ function streamPoint(particle: Particle, width: number): Point {
 
 function createParticles(): Particle[] {
     return streams.flatMap((stream, index) =>
-        Array.from({ length: 6 }, (_, offset) => ({
+        Array.from({ length: particlesPerStream }, (_, offset) => ({
             ...stream,
-            phase: (offset * 0.167 + index * 0.097) % 1,
+            phase: (offset / particlesPerStream + index * 0.097) % 1,
             speed: 0.13 + ((index + offset * 3) % 8) * 0.013,
-            sampleIndex: (index * 6 + offset) % benchmarkSamples.length,
+            sampleIndex: Math.floor(Math.random() * benchmarkSamples.length),
             bendSeed: (index * 17 + offset * 29) % 97,
             wavePhase: Math.random() * 2 * Math.PI,
             waveStrength: 0.45 + Math.random() * 0.55,
@@ -188,7 +188,21 @@ export function LineageExample() {
                 const point = streamPoint(dot, width);
                 dot.x = point.x;
                 dot.y = point.y;
-                context.fillStyle = teachers[dot.teacher].color;
+                const color = teachers[dot.teacher].color;
+                context.strokeStyle = color;
+                context.fillStyle = color;
+                context.lineWidth = 1.4;
+                context.lineCap = "round";
+                let tail = streamPoint(dot, width, Math.max(0, dot.phase - 0.072));
+                for (let segment = 1; segment <= 4; segment++) {
+                    const next = streamPoint(dot, width, Math.max(0, dot.phase - 0.018 * (4 - segment)));
+                    context.globalAlpha = segment * 0.11;
+                    context.beginPath();
+                    context.moveTo(tail.x, tail.y);
+                    context.lineTo(next.x, next.y);
+                    context.stroke();
+                    tail = next;
+                }
                 context.beginPath();
                 context.arc(dot.x, dot.y, dot === selected ? 8 : 4.5, 0, Math.PI * 2);
                 context.globalAlpha = 0.2;
@@ -289,7 +303,6 @@ export function LineageExample() {
             <ModelNodes kind="Teacher" />
             <ModelNodes kind="Student" />
             {labelParticle && sample && callout && <div className="lineage-callout" role="status"
-                data-direction={callout.tipX < callout.bend.x ? "left" : "right"}
                 style={{ left: callout.left, top: callout.bend.y, width: callout.width }}>
                 <strong>{sample.name}</strong>
                 <span className="lineage-prompt">{sample.prompt}</span>

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { benchmarkSamples } from "../src/lineageSamples";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const adminKey = "synthetic-administrator-key-for-browser-tests";
@@ -101,12 +102,14 @@ test("organizers register and compare teams, team key rotation revokes the old k
         throw new Error("Could not find a GPT particle");
     });
     await page.mouse.move(position.x, position.y);
-    await expect(lineage.getByRole("status").locator("strong")).toHaveText(
-        /^(GSM8K|MMLU|IFEval|HumanEval|MBPP|TruthfulQA|ARC-Challenge|MMLU-Pro)$/,
-    );
+    const datasetNames = benchmarkSamples.map(({ name }) => name);
+    await expect.poll(async () =>
+        datasetNames.includes(await lineage.getByRole("status").locator("strong").innerText()),
+    ).toBe(true);
     await expect(lineage.locator(".lineage-prompt")).not.toBeEmpty();
     const label = lineage.getByRole("status");
     await expect(label).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(label).toHaveCSS("animation-name", "lineage-reveal");
     expect(await label.evaluate((element) => {
         const lineY = element.getBoundingClientRect().top;
         const title = element.querySelector("strong")!.getBoundingClientRect();
