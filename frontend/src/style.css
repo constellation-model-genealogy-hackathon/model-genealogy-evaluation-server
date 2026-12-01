@@ -246,3 +246,68 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
     .student-list { max-height: 140px; }
     .data-table th, .data-table td { padding-inline: 0.52rem; }
 }
+
+.lineage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(1.25rem, 5vw, 4rem);
+    padding: clamp(1.15rem, 4vw, 3rem);
+    background: #eaf0e2;
+}
+.lineage h2 { font: 500 clamp(1.6rem, 3vw, 2.5rem)/1.15 Georgia, serif; }
+.lineage-intro p { margin-block: 0.65rem 1rem; max-width: 42ch; color: var(--muted); }
+.lineage-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.lineage-controls button { background: var(--panel); color: var(--accent); font-size: 0.9rem; }
+.lineage-controls button[aria-pressed="true"] { background: var(--accent); color: white; }
+.lineage-diagram {
+    --branch-gap: 8px;
+    --branch-color: #a8b3a1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) clamp(15px, 4vw, 45px) minmax(0, 1fr);
+    align-items: center;
+}
+.lineage-teachers { list-style: none; display: grid; gap: var(--branch-gap); margin: 0; padding: 0; }
+.lineage-teachers li { height: 62px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(16px, 4vw, 45px); }
+.lineage-teachers li[data-contributes="true"] { --branch-color: var(--accent); }
+.lineage-node {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0.45rem clamp(0.45rem, 1.6vw, 1rem);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+}
+.lineage-node strong { font-size: 1rem; }
+.lineage-node small { font-size: 0.74rem; line-height: 1.15; }
+.lineage-teachers [data-contributes="true"] .lineage-node { border-color: #6b866e; }
+.lineage-branch { position: relative; }
+.lineage-branch::before, .lineage-branch::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    background: var(--branch-color);
+}
+.lineage-branch::before { width: 100%; height: 2px; }
+.lineage-branch::after { width: 2px; height: calc(100% + var(--branch-gap)); }
+.lineage-teachers li:nth-child(2) .lineage-branch::after { display: none; }
+.lineage-teachers li:last-child .lineage-branch::after { top: auto; bottom: calc(50% - 2px); }
+.lineage-arrow { position: relative; align-self: center; border-top: 2px solid var(--accent); }
+.lineage-arrow::after {
+    content: "";
+    position: absolute;
+    right: 1px;
+    top: -6px;
+    border: solid var(--accent);
+    border-width: 0 2px 2px 0;
+    padding: 3px;
+    transform: rotate(-45deg);
+}
+.lineage-student { min-height: 66px; background: var(--accent); color: white; border-color: var(--accent); }
+.lineage-student small { color: #e2eddf; }
+@media (max-width: 750px) {
+    .lineage { grid-template-columns: minmax(0, 1fr); }
+    .lineage-diagram { max-width: 440px; }
+}

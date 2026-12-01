@@ -74,6 +74,14 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(page.getByRole("heading", { name: "Model Genealogy Hackathon" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Team sign-in" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);
+    const lineage = page.getByRole("region", { name: "Explore a model lineage" });
+    await expect(lineage.getByRole("status")).toHaveText("Reasoning in Juniper traces to Cedar and Flint.");
+    const math = lineage.getByRole("button", { name: "Math", exact: true });
+    await math.focus();
+    await math.press("Enter");
+    await expect(math).toHaveAttribute("aria-pressed", "true");
+    await expect(lineage.getByRole("status")).toHaveText("Math in Juniper traces to Flint.");
+    await expect(lineage.getByRole("listitem").filter({ hasText: "Cedar" })).toContainText("No contribution");
     await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Organizer sign-in" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);

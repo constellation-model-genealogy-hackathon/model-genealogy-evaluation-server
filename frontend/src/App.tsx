@@ -4,6 +4,7 @@ import {
     api, dateTime, publicApi, score, useResource,
 } from "./api";
 import { SubmissionExplorer } from "./Heatmaps";
+import { LineageExample } from "./LineageExample";
 
 type Session = { key: string; identity: Identity; id: number };
 type Visit = (href: string) => void;
@@ -34,22 +35,25 @@ function Login({ signIn, busy, error, organizer }: {
     signIn: (key: string) => void; busy: boolean; error?: string; organizer: boolean;
 }) {
     const [value, setValue] = useState("");
-    return <section className="splash" aria-labelledby="splash-title">
-        <div className="splash-intro">
-            <h1 id="splash-title">Model Genealogy Hackathon</h1>
-            <p>Trace which teachers shaped a model’s capabilities. Sign in to view your team’s predictions and results.</p>
-        </div>
-        <section className="panel login" aria-labelledby="sign-in-title">
-            <h2 id="sign-in-title">{organizer ? "Organizer sign-in" : "Team sign-in"}</h2>
-            <form onSubmit={(event) => { event.preventDefault(); signIn(value.trim()); }}>
-                <label>{organizer ? "Organizer API key" : "API key"}
-                    <input type="password" required value={value} autoComplete="off" onChange={(event) => setValue(event.target.value)} />
-                </label>
-                <button disabled={busy || !value.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
-                <Notice error={error} />
-            </form>
+    return <>
+        <section className="splash" aria-labelledby="splash-title">
+            <div className="splash-intro">
+                <h1 id="splash-title">Model Genealogy Hackathon</h1>
+                <p>Trace which teachers shaped a model’s capabilities. Sign in to view your team’s predictions and results.</p>
+            </div>
+            <section className="panel login" aria-labelledby="sign-in-title">
+                <h2 id="sign-in-title">{organizer ? "Organizer sign-in" : "Team sign-in"}</h2>
+                <form onSubmit={(event) => { event.preventDefault(); signIn(value.trim()); }}>
+                    <label>{organizer ? "Organizer API key" : "API key"}
+                        <input type="password" required value={value} autoComplete="off" onChange={(event) => setValue(event.target.value)} />
+                    </label>
+                    <button disabled={busy || !value.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+                    <Notice error={error} />
+                </form>
+            </section>
         </section>
-    </section>;
+        {!organizer && <LineageExample />}
+    </>;
 }
 
 function CopyButton({ value, children }: { value: string; children: ReactNode }) {
