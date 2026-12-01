@@ -88,7 +88,6 @@ nav { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; font-siz
 nav a { padding-block: 0.8rem; }
 nav a[aria-current] { font-weight: 700; box-shadow: inset 0 -2px var(--accent); }
 main { min-height: 67vh; padding-block: 2.1rem 3rem; }
-footer { border-top: 1px solid var(--line); font-size: 0.88rem; padding-block: 1.4rem; }
 .page-intro { margin-bottom: 1.5rem; }
 .page-intro p { color: var(--muted); margin-top: 0.45rem; }
 .workspace-intro { display: flex; align-items: end; gap: 1rem; justify-content: space-between; flex-wrap: wrap; }

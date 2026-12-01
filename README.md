@@ -1,7 +1,7 @@
 # Model Genealogy Evaluation Server
 
 Team registration, an authenticated submission API, and score dashboards for the
-[Model Genealogy Hackathon](https://llmgenealogy.com/). Participants submit
+Model Genealogy Hackathon. Participants submit
 forecasts of how much distillation data each student received from each candidate
 teacher across reasoning, math, instruction following, and agentic tasks.
 

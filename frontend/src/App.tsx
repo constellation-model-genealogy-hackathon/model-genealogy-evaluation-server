@@ -432,6 +432,5 @@ export function App() {
             </div>
         </header>
         <main id="main" className="wrap" tabIndex={-1}>{view}</main>
-        <footer className="wrap"><a href="https://llmgenealogy.com/">Hackathon website</a></footer>
     </>;
 }
