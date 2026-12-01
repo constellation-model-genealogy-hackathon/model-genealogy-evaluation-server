@@ -30,18 +30,25 @@ function Notice({ error, refresh }: { error?: string; refresh?: () => void }) {
     </div> : null;
 }
 
-function Login({ signIn, busy, error }: { signIn: (key: string) => void; busy: boolean; error?: string }) {
+function Login({ signIn, busy, error, organizer }: {
+    signIn: (key: string) => void; busy: boolean; error?: string; organizer: boolean;
+}) {
     const [value, setValue] = useState("");
-    return <section className="panel login">
-        <h1>Evaluation dashboard</h1>
-        <p>Sign in with the API key issued to your team.</p>
-        <form onSubmit={(event) => { event.preventDefault(); signIn(value.trim()); }}>
-            <label>API key
-                <input type="password" required value={value} autoComplete="off" onChange={(event) => setValue(event.target.value)} />
-            </label>
-            <button disabled={busy || !value.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
-            <Notice error={error} />
-        </form>
+    return <section className="splash" aria-labelledby="splash-title">
+        <div className="splash-intro">
+            <h1 id="splash-title">Model Genealogy Hackathon</h1>
+            <p>Trace which teachers shaped a model’s capabilities. Sign in to view your team’s predictions and results.</p>
+        </div>
+        <section className="panel login" aria-labelledby="sign-in-title">
+            <h2 id="sign-in-title">{organizer ? "Organizer sign-in" : "Team sign-in"}</h2>
+            <form onSubmit={(event) => { event.preventDefault(); signIn(value.trim()); }}>
+                <label>{organizer ? "Organizer API key" : "API key"}
+                    <input type="password" required value={value} autoComplete="off" onChange={(event) => setValue(event.target.value)} />
+                </label>
+                <button disabled={busy || !value.trim()}>{busy ? "Signing in…" : "Sign in"}</button>
+                <Notice error={error} />
+            </form>
+        </section>
     </section>;
 }
 
@@ -389,10 +396,11 @@ export function App() {
         ...(!admin || teamId ? [[admin && teamId ? teamHref(teamId) : "/dashboard", "Dashboard"]] : []),
         ["/results", "Results"], ["/guide", "API guide"],
     ];
+    const publicPage = pathname === "/guide" || pathname === "/results";
     let view: ReactNode;
     if (pathname === "/guide") view = <Guide />;
     else if (pathname === "/results") view = <Results key="results" request={publicApi} admin={false} visit={visit} />;
-    else if (!session) view = <Login signIn={signIn} busy={!!login.busy} error={login.error} />;
+    else if (!session) view = <Login signIn={signIn} busy={!!login.busy} error={login.error} organizer={pathname === "/admin" || pathname === "/compare"} />;
     else if (admin && (pathname === "/admin" || (pathname === "/dashboard" && !teamId))) {
         view = <Admin request={request} visit={visit} />;
     } else if (admin && pathname === "/compare") {
@@ -413,24 +421,24 @@ export function App() {
     }
     return <>
         <a className="skip" href="#main">Skip to content</a>
-        <header className="site-header">
+        {(session || publicPage) && <header className="site-header">
             <div className="wrap header-inner">
                 <Link href={admin ? "/admin" : "/dashboard"} visit={visit}>
                     <span className="brand"><span className="mark" aria-hidden="true">↳</span>Model Genealogy Hackathon</span>
                 </Link>
-                <nav aria-label="Main navigation">
+                {session && <nav aria-label="Main navigation">
                     {routes.map(([href, label]) => <Link key={href} href={href} visit={visit}
                         current={href.split("?")[0] === pathname || (admin && pathname === "/dashboard" && !teamId && href === "/admin")}>{label}</Link>)}
-                    {session && <button className="text-button" onClick={() => {
+                    <button className="text-button" onClick={() => {
                         pending.current?.abort();
                         ++sequence.current;
                         setSession(null);
                         setLogin({});
                         navigate("/dashboard");
-                    }}>Sign out</button>}
-                </nav>
+                    }}>Sign out</button>
+                </nav>}
             </div>
-        </header>
+        </header>}
         <main id="main" className="wrap" tabIndex={-1}>{view}</main>
     </>;
 }

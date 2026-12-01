@@ -17,7 +17,7 @@ async function submit(request: APIRequestContext, key: string) {
 }
 
 async function signIn(page: Page, key: string) {
-    await page.getByLabel("API key").fill(key);
+    await page.getByLabel(/API key/).fill(key);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
@@ -70,8 +70,15 @@ test("live team dashboard renders both heatmap encodings, and shows public stude
 });
 
 test("organizers register and compare teams, team key rotation revokes the old key", async ({ page, request, context }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Model Genealogy Hackathon" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Team sign-in" })).toBeVisible();
+    await expect(page.getByRole("navigation")).toHaveCount(0);
     await page.goto("/admin");
+    await expect(page.getByRole("heading", { name: "Organizer sign-in" })).toBeVisible();
+    await expect(page.getByRole("navigation")).toHaveCount(0);
     await signIn(page, adminKey);
+    await expect(page.getByRole("navigation")).toBeVisible();
     await page.getByLabel("Team name").fill("Lineage group");
     await page.getByRole("button", { name: "Create team" }).click();
     await expect(page.getByRole("heading", { name: "Lineage group" })).toBeVisible();
@@ -98,4 +105,7 @@ test("organizers register and compare teams, team key rotation revokes the old k
     await expect(participant.getByRole("heading", { name: "Public results" })).toBeVisible();
     await expect(participant.getByRole("table")).toContainText("91.553");
     await expect(participant.getByText("Lineage group")).toHaveCount(0);
+    await participant.getByRole("button", { name: "Sign out" }).click();
+    await expect(participant.getByRole("heading", { name: "Team sign-in" })).toBeVisible();
+    await expect(participant.getByRole("navigation")).toHaveCount(0);
 });
