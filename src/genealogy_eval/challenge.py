@@ -134,13 +134,14 @@ class Challenge(WireModel):
                 cells: dict[str, Cell] = {}
                 for teacher in student.teachers:
                     prediction = teachers.get(teacher, 0.0)
+                    # Adding zero canonicalizes signed zeros while preserving all positive finite values.
                     if isinstance(prediction, Gaussian):
                         variance = prediction.variance
                         if variance is None:
                             variance = self.default_variance
-                        cells[teacher] = {"mean": prediction.mean, "variance": variance}
+                        cells[teacher] = {"mean": prediction.mean + 0.0, "variance": variance + 0.0}
                     else:
-                        cells[teacher] = prediction
+                        cells[teacher] = prediction + 0.0
                 result[student_id][capability] = cells
         return result
 

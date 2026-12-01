@@ -30,8 +30,8 @@ The maximum body size is 2 MiB. An accepted request returns `201` and includes
 the submission ID and public score, latest and best public scores, and the next
 eligible submission timestamp. Only accepted requests consume the 30-minute
 cooldown. It applies to the stable team ID across restarts, workers sharing the
-database, and key rotations. A request during cooldown returns `429` with
-`Retry-After` in whole seconds.
+database, and key rotations. An attempt to submit a new entry during cooldown
+returns `429` with `Retry-After` in whole seconds before the server reads the entry.
 
 Use a fresh `Idempotency-Key` header per intended entry (1–128 visible ASCII
 characters). A replay with the same normalized predictions returns `200` and
@@ -63,7 +63,10 @@ organizers receive private aggregates. Releasing precise private scores after
 every attempt would let teams infer held-out answers by changing one cell at a
 time. The viewer compares public cells in the corresponding forecast's units.
 Probability reference cells show binary outcomes and provide the exact token
-count on hover. Amount reference cells show the actual amount.
+count on hover. Amount reference cells show the actual amount. Public standings
+are for practice because the reference lets teams reproduce correct forecasts.
+Organizers use the held-out scores for event judging and decide which entries
+are eligible for awards.
 
 ## Scoring rule
 
@@ -98,7 +101,13 @@ conditional term is independent of the reported probability, preserving the
 incentive to give a calibrated probability even if the baseline amount model is
 inaccurate. Amount predictions can improve on that baseline when they carry
 better information. A zero outcome gives both formats the same loss when they
-imply the same presence probability. The finite thresholds distinguish amounts
+imply the same presence probability. The formats differ in which reports they
+can express. A Gaussian with a nonnegative mean and positive variance implies
+at least 50% presence. When the true chance is lower, a team can sometimes
+improve its expected score by giving an amount forecast that captures the
+positive amounts well but overstates presence. Letting teams report an
+independent presence probability alongside a conditional amount forecast
+would remove that coupling. The finite thresholds distinguish amounts
 by the events they predict, so point forecasts in the same interval can tie.
 A raw Gaussian density at the observed value can favor arbitrarily narrow
 variances on exact hits and has a scale-dependent, unbounded reward. The bounded

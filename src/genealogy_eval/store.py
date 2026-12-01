@@ -12,11 +12,14 @@ from hmac import compare_digest
 from math import ceil
 from pathlib import Path
 from secrets import token_urlsafe
-from time import time
+from time import monotonic, sleep, time
 from uuid import UUID, uuid4
 
-from .challenge import COOLDOWN_SECONDS, Challenge, Normalized, Split, canonical_json
+from .challenge import COOLDOWN_SECONDS, Challenge, Normalized, canonical_json
 from .errors import OrganizerError, invalid_key
+from .scoring import grade
+
+SQLITE_TIMEOUT_SECONDS = 10
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS challenge (
@@ -128,9 +131,7 @@ class Store:
 
     def open(self) -> None:
         setup_database(self.path)
-        with closing(sqlite3.connect(self.path, timeout=10)) as db:
-            db.execute("PRAGMA journal_mode = WAL")
-            db.executescript(SCHEMA)
+        self._initialize_schema()
         fingerprint = self.challenge.fingerprint()
         with self.transaction(write=True) as db:
             db.execute("INSERT OR IGNORE INTO challenge VALUES (1, ?)", (fingerprint,))
@@ -140,11 +141,35 @@ class Store:
                     "Challenge or scoring changed. Use a new database for the new challenge."
                 )
 
+    def _initialize_schema(self) -> None:
+        deadline = monotonic() + SQLITE_TIMEOUT_SECONDS
+        while True:
+            try:
+                with closing(
+                    sqlite3.connect(self.path, timeout=max(0, deadline - monotonic()))
+                ) as db:
+                    mode = db.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                    if mode != "wal":
+                        raise ValueError("Organizer storage must support SQLite WAL mode.")
+                    db.executescript(SCHEMA)
+                return
+            except sqlite3.OperationalError as error:
+                remaining = deadline - monotonic()
+                if (error.sqlite_errorcode & 0xFF) not in (
+                    sqlite3.SQLITE_BUSY,
+                    sqlite3.SQLITE_LOCKED,
+                ) or remaining <= 0:
+                    raise
+                # A fresh database can report BUSY immediately as workers switch it to WAL.
+                sleep(min(0.05, remaining))
+
     @contextmanager
     def transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         try:
             uri = self.path.as_uri() + "?mode=rw"
-            with closing(sqlite3.connect(uri, timeout=10, uri=True, isolation_level=None)) as db:
+            with closing(
+                sqlite3.connect(uri, timeout=SQLITE_TIMEOUT_SECONDS, uri=True, isolation_level=None)
+            ) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA foreign_keys = ON")
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -272,47 +297,76 @@ class Store:
             result["best_private_score"] = best["private"]
         return result
 
+    @staticmethod
+    def _submission_team(principal: Principal) -> str:
+        if principal.team_id is None:
+            raise OrganizerError(403, "forbidden", "Submit with your team API key.")
+        return principal.team_id
+
+    @staticmethod
+    def _submission_retry(
+        db: sqlite3.Connection, team_id: str, idempotency_key: str | None
+    ) -> sqlite3.Row | None:
+        if idempotency_key is None:
+            return None
+        return db.execute(
+            "SELECT id, submitted_at, public_score, payload_sha256 FROM submissions "
+            "WHERE team_id = ? AND idempotency_key = ?",
+            (team_id, idempotency_key),
+        ).fetchone()
+
+    @staticmethod
+    def _check_cooldown(db: sqlite3.Connection, team_id: str, now: float) -> None:
+        last = db.execute(
+            "SELECT max(submitted_at) FROM submissions WHERE team_id = ?", (team_id,)
+        ).fetchone()[0]
+        if last is not None and now < last + COOLDOWN_SECONDS:
+            raise OrganizerError(
+                429,
+                "submission_cooldown",
+                "Teams can submit once every 30 minutes.",
+                retry_after=ceil(last + COOLDOWN_SECONDS - now),
+            )
+
+    def check_submission_window(self, principal: Principal, idempotency_key: str | None) -> None:
+        """Reject ordinary cooldown requests before reading or expanding their JSON."""
+        team_id = self._submission_team(principal)
+        with self.transaction() as db:
+            self.authorized_team(db, principal, team_id)
+            if self._submission_retry(db, team_id, idempotency_key) is None:
+                self._check_cooldown(db, team_id, self.clock())
+
     def submit(
         self,
         principal: Principal,
         predictions: Normalized,
-        grades: dict[Split, float],
         idempotency_key: str | None,
     ) -> tuple[bool, dict[str, object]]:
-        team_id = principal.team_id
-        if team_id is None:
-            raise OrganizerError(403, "forbidden", "Submit with your team API key.")
+        team_id = self._submission_team(principal)
         payload = canonical_json(predictions)
         digest = hashlib.sha256(payload.encode()).hexdigest()
         with self.transaction(write=True) as db:
             self.authorized_team(db, principal, team_id)
-            existing = db.execute(
-                "SELECT id, submitted_at, public_score, payload_sha256 FROM submissions "
-                "WHERE team_id = ? AND idempotency_key = ?",
-                (team_id, idempotency_key),
-            ).fetchone()
+            existing = self._submission_retry(db, team_id, idempotency_key)
             if existing is not None:
                 if existing["payload_sha256"] != digest:
-                    raise OrganizerError(
-                        409,
-                        "idempotency_conflict",
-                        "This retry key was used for a different submission.",
-                    )
+                    # Before zero was canonicalized, an equivalent payload could hash differently.
+                    saved = db.execute(
+                        "SELECT predictions FROM submissions WHERE id = ?", (existing["id"],)
+                    ).fetchone()["predictions"]
+                    if json.loads(saved) != predictions:
+                        raise OrganizerError(
+                            409,
+                            "idempotency_conflict",
+                            "This retry key was used for a different submission.",
+                        )
                 return False, {
                     "submission": score_view(existing, include_private_score=False),
                     **self.summary(db, team_id, include_private_score=False),
                 }
-            last = db.execute(
-                "SELECT max(submitted_at) FROM submissions WHERE team_id = ?", (team_id,)
-            ).fetchone()[0]
             now = self.clock()
-            if last is not None and now < last + COOLDOWN_SECONDS:
-                raise OrganizerError(
-                    429,
-                    "submission_cooldown",
-                    "Teams can submit once every 30 minutes.",
-                    retry_after=ceil(last + COOLDOWN_SECONDS - now),
-                )
+            self._check_cooldown(db, team_id, now)
+            grades = grade(self.challenge, predictions)
             row = db.execute(
                 "INSERT INTO submissions (id, team_id, submitted_at, predictions, public_score, "
                 "private_score, idempotency_key, payload_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "

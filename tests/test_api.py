@@ -1,11 +1,16 @@
+import hashlib
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 
+from genealogy_eval import store
 from genealogy_eval.app import MAX_BODY_BYTES, create_app
 from genealogy_eval.challenge import Challenge, read_challenge
 
@@ -135,8 +140,16 @@ def test_rejects_duplicate_nonfinite_and_oversized_documents(service):
     assert response.status_code == 413
 
 
-def test_concurrent_admission_retry_exact_boundary_and_restart(service):
+def test_concurrent_admission_retry_exact_boundary_and_restart(service, monkeypatch):
     client, clock, database, challenge = service
+    received_grades = []
+    grade = store.grade
+
+    def track_grade(challenge, predictions):
+        received_grades.append(predictions)
+        return grade(challenge, predictions)
+
+    monkeypatch.setattr(store, "grade", track_grade)
     team = create_team(client)
     keys = ["request-one", "request-two"]
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -150,6 +163,9 @@ def test_concurrent_admission_retry_exact_boundary_and_restart(service):
     assert replay.json()["submission"] == first
     empty = {student: {} for student in SUBMISSION}
     assert post(client, team, payload=empty, **header).status_code == 409
+    assert len(received_grades) == 1
+    cooling = client.post("/v1/submissions", headers=auth(team["api_key"]), content=b"")
+    assert cooling.status_code == 429
     replacement = client.post(
         f"/v1/teams/{team['id']}/api-key/rotate", headers=auth(team["api_key"])
     ).json()
@@ -164,6 +180,7 @@ def test_concurrent_admission_retry_exact_boundary_and_restart(service):
         assert second.status_code == 201
         assert second.json()["latest"]["public_score"] < second.json()["best_public_score"]
         assert second.json()["best_public_score"] == first["public_score"]
+    assert len(received_grades) == 2
 
 
 def test_team_rename_archive_and_results(service):
@@ -196,3 +213,54 @@ def test_database_fails_closed_when_challenge_changes(service):
         TestClient(create_app(Challenge.model_validate(changed), path, ADMIN)),
     ):
         pass
+
+
+def test_workers_bootstrap_fresh_database_together(tmp_path):
+    challenge = read_challenge(EXAMPLES / "challenge.synthetic.json")
+
+    def open_worker(database, barrier):
+        worker = store.Store(database, ADMIN, challenge)
+        barrier.wait()
+        worker.open()
+        assert worker.public_results() == []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for attempt in range(6):
+            database = tmp_path / f"worker-test-{attempt}.sqlite3"
+            barrier = Barrier(4, timeout=5)
+            for future in [pool.submit(open_worker, database, barrier) for _ in range(4)]:
+                future.result(timeout=15)
+
+
+def test_equivalent_signed_zero_replay_with_current_and_legacy_rows(service):
+    client, _, database, _ = service
+    team = create_team(client)
+    retry = {"Idempotency-Key": "zero-comparison"}
+    signed = {
+        "reasoning": {
+            "demo-teacher-a": -0.0,
+            "demo-teacher-b": {"mean": -0.0, "variance": -0.0},
+        }
+    }
+    request = {student: {} for student in SUBMISSION} | {"demo-public-a": signed}
+    first = post(client, team, payload=request, **retry)
+    assert first.status_code == 201
+    submission_id = first.json()["submission"]["id"]
+    unsigned = deepcopy(request)
+    unsigned["demo-public-a"]["reasoning"] = {
+        "demo-teacher-a": 0.0,
+        "demo-teacher-b": {"mean": 0.0, "variance": 0.0},
+    }
+    assert post(client, team, payload=unsigned, **retry).status_code == 200
+    with closing(sqlite3.connect(database)) as db, db:
+        stored = json.loads(db.execute("SELECT predictions FROM submissions").fetchone()[0])
+        assert "-0.0" not in json.dumps(stored["demo-public-a"]["reasoning"])
+        stored["demo-public-a"]["reasoning"].update(signed["reasoning"])
+        legacy = store.canonical_json(stored)
+        db.execute(
+            "UPDATE submissions SET predictions = ?, payload_sha256 = ?",
+            (legacy, hashlib.sha256(legacy.encode()).hexdigest()),
+        )
+    replay = post(client, team, payload=unsigned, **retry)
+    assert replay.status_code == 200
+    assert replay.json()["submission"]["id"] == submission_id

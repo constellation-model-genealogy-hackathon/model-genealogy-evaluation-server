@@ -22,7 +22,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .challenge import Challenge, Submission, WireModel, read_challenge, unique_object
 from .errors import OrganizerError
-from .scoring import grade
 from .store import Principal, Store
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -220,8 +219,7 @@ def create_app(
         actor: Annotated[Principal, Depends(principal)],
         retry_key: RetryKey = None,
     ) -> JSONResponse:
-        if actor.is_admin:
-            raise OrganizerError(403, "forbidden", "Submit with your team API key.")
+        await run_in_threadpool(store.check_submission_window, actor, retry_key)
         submission = await read_body(request, Submission)
 
         def process() -> JSONResponse:
@@ -229,9 +227,7 @@ def create_app(
                 predictions = store.challenge.normalize(submission)
             except ValueError as error:
                 raise OrganizerError(400, "invalid_submission", str(error)) from None
-            inserted, result = store.submit(
-                actor, predictions, grade(store.challenge, predictions), retry_key
-            )
+            inserted, result = store.submit(actor, predictions, retry_key)
             return JSONResponse(result, status_code=201 if inserted else 200)
 
         return await run_in_threadpool(process)

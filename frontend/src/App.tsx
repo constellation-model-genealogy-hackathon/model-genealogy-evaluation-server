@@ -263,7 +263,7 @@ function Results({ request, admin, visit }: { request: Api; admin: boolean; visi
     );
     return <>
         <div className="page-intro"><h1>{admin ? "Compare teams" : "Public results"}</h1>
-            <p>{admin ? "Active teams ordered by best private score." : "Best public score from each active team that has submitted."}</p></div>
+            <p>{admin ? "Active teams ordered by best private score." : "Practice standings from each active team’s best public-set score."}</p></div>
         <section className="panel">
             <div className="section-head"><h2>Standings</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
             <Notice error={resource.error} />
