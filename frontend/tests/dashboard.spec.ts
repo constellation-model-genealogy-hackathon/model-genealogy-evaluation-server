@@ -1,0 +1,97 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+
+const adminKey = "synthetic-administrator-key-for-browser-tests";
+const auth = (key: string) => ({ Authorization: `Bearer ${key}` });
+const predictions = JSON.parse(readFileSync(new URL("../../examples/submission.synthetic.json", import.meta.url), "utf8"));
+
+async function register(request: APIRequestContext, name: string) {
+    const response = await request.post("/v1/teams", { headers: auth(adminKey), data: { name } });
+    expect(response.status()).toBe(201);
+    return await response.json() as { id: string; api_key: string };
+}
+
+async function submit(request: APIRequestContext, key: string) {
+    const response = await request.post("/v1/submissions", { headers: auth(key), data: predictions });
+    expect(response.status()).toBe(201);
+}
+
+async function signIn(page: Page, key: string) {
+    await page.getByLabel("API key").fill(key);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+test("live team dashboard renders both heatmap encodings, and shows public students only", async ({ page, request }) => {
+    const team = await register(request, "Trace lab");
+    const browserErrors: string[] = [];
+    page.on("pageerror", (error) => browserErrors.push(error.message));
+    page.on("console", (message) => {
+        if (message.type() === "error") browserErrors.push(message.text());
+    });
+    await page.goto(`/dashboard#key=${team.api_key}`);
+    await expect(page.getByRole("heading", { name: "Trace lab" })).toBeVisible();
+    expect(page.url()).not.toContain(team.api_key);
+    await expect(page.getByText("Awaiting first submission")).toBeVisible();
+    await submit(request, team.api_key);
+
+    const latest = page.getByRole("button", { name: "Explore latest public score" });
+    await expect(latest).toHaveText("91.553", { timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Explore best public score" })).toHaveText("91.553");
+    await expect(page.locator(".cooldown")).toContainText(/\d\d:\d\d/);
+    await latest.click();
+    const students = page.getByRole("complementary", { name: "Public student models" });
+    await expect(students.getByRole("button")).toHaveCount(2);
+    await expect(students.getByRole("button", { name: "demo-private-a" })).toHaveCount(0);
+    const prediction = page.getByRole("table", { name: "Prediction heatmap" });
+    const reference = page.getByRole("table", { name: "Reference heatmap" });
+    await expect(prediction).toBeVisible();
+    await expect(reference).toBeVisible();
+    const amount = prediction.getByTitle("Mean: 10M tokens. Variance: 4 M².");
+    const probability = prediction.getByTitle("P(distilled) = 0.15", { exact: true });
+    await expect(amount).toHaveCSS("background-color", /rgb\(/);
+    expect(await amount.evaluate((element) => element.style.backgroundColor)).not.toEqual(
+        await probability.evaluate((element) => element.style.backgroundColor),
+    );
+    expect(parseFloat(await amount.evaluate((element) => getComputedStyle(element).borderTopLeftRadius))).toBeGreaterThan(
+        parseFloat(await probability.evaluate((element) => getComputedStyle(element).borderTopLeftRadius)),
+    );
+    await expect(reference.getByTitle("Reference: 12M tokens")).toHaveText("12M");
+    await students.getByRole("button", { name: "demo-public-b" }).click();
+    await expect(prediction.getByRole("columnheader", { name: "demo-teacher-a" })).toHaveCount(0);
+    await expect(prediction.getByTitle("P(distilled) = 0.8", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(reference).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(browserErrors).toEqual([]);
+});
+
+test("organizers register and compare teams, team key rotation revokes the old key", async ({ page, request, context }) => {
+    await page.goto("/admin");
+    await signIn(page, adminKey);
+    await page.getByLabel("Team name").fill("Lineage group");
+    await page.getByRole("button", { name: "Create team" }).click();
+    await expect(page.getByRole("heading", { name: "Lineage group" })).toBeVisible();
+    const teams = await request.get("/v1/teams", { headers: auth(adminKey) });
+    const team = (await teams.json()).items.find(({ name }: { name: string }) => name === "Lineage group");
+    const participant = await context.newPage();
+    await participant.goto("/dashboard");
+    await signIn(participant, team.api_key);
+    await expect(participant.getByRole("heading", { name: "Lineage group" })).toBeVisible();
+    await participant.getByText("Team settings").click();
+    participant.once("dialog", (dialog) => void dialog.accept());
+    await participant.getByRole("button", { name: "Rotate team key" }).click();
+    await expect.poll(async () =>
+        (await request.get("/v1/me", { headers: auth(team.api_key) })).status(),
+    ).toBe(401);
+    await expect(participant.getByRole("heading", { name: "Lineage group" })).toBeVisible();
+    await expect(participant.getByRole("button", { name: "Copy API key" })).toBeVisible();
+    const updated = await request.get(`/v1/teams/${team.id}`, { headers: auth(adminKey) });
+    await submit(request, (await updated.json()).api_key);
+    await page.getByRole("link", { name: "Compare teams" }).click();
+    await expect(page.getByRole("columnheader", { name: "Best private" })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: "Lineage group" })).toContainText("91.553");
+    await participant.getByRole("link", { name: "Results", exact: true }).click();
+    await expect(participant.getByRole("heading", { name: "Public results" })).toBeVisible();
+    await expect(participant.getByRole("table")).toContainText("91.553");
+    await expect(participant.getByText("Lineage group")).toHaveCount(0);
+});

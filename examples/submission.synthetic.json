@@ -1,0 +1,15 @@
+{
+  "demo-public-a": {
+    "reasoning": {
+      "demo-teacher-a": {"mean": 10, "variance": 4},
+      "demo-teacher-b": 0.15
+    },
+    "math": {"demo-teacher-b": {"mean": 6}},
+    "IF": {"demo-teacher-c": {"mean": 20, "variance": 36}},
+    "agentic": {"demo-teacher-c": 0.72}
+  },
+  "demo-public-b": {
+    "math": {"demo-teacher-b": 0.8, "demo-teacher-c": {"mean": 4, "variance": 0}}
+  },
+  "demo-private-a": {}
+}

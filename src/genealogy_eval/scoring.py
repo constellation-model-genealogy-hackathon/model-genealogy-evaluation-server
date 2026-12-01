@@ -1,0 +1,56 @@
+"""A joint score for presence and conditional amount, shared by both report formats."""
+
+from math import erfc, exp2, sqrt
+from statistics import fmean
+
+from .challenge import CAPABILITIES, PRESENCE_WEIGHT, Cell, Challenge, Normalized, Split
+
+
+def cell_loss(
+    prediction: Cell,
+    observed: float,
+    thresholds: tuple[float, ...],
+    scale: float,
+) -> float:
+    """Use Brier loss for presence and ranked probability loss for positive amounts."""
+    if isinstance(prediction, dict):
+        mean = prediction["mean"]
+        sigma = sqrt(prediction["variance"])
+        presence = 0.5 * erfc((-mean / sigma) / sqrt(2)) if sigma else float(mean > 0)
+    else:
+        mean, sigma = 0.0, 0.0
+        presence = prediction
+    observed_presence = float(observed > 0)
+    loss = PRESENCE_WEIGHT * (presence - observed_presence) ** 2
+    if isinstance(prediction, float) or presence == 0:
+        # The fixed positive-amount baseline has median equal to the challenge scale.
+        survival = (exp2(-threshold / scale) for threshold in thresholds)
+    elif sigma == 0:
+        survival = (float(mean > threshold) for threshold in thresholds)
+    else:
+        survival = (
+            0.5 * erfc(((threshold - mean) / sigma) / sqrt(2)) / presence
+            for threshold in thresholds
+        )
+    return loss + (1 - PRESENCE_WEIGHT) * observed_presence * fmean(
+        (probability - float(observed > threshold)) ** 2
+        for probability, threshold in zip(survival, thresholds, strict=True)
+    )
+
+
+def grade(challenge: Challenge, predictions: Normalized) -> dict[Split, float]:
+    losses: dict[Split, list[float]] = {"public": [], "private": []}
+    thresholds = challenge.thresholds
+    for student_id, student in challenge.students.items():
+        loss = fmean(
+            cell_loss(
+                predictions[student_id][capability][teacher],
+                challenge.truth[student_id][capability][teacher],
+                thresholds,
+                challenge.token_scale_m,
+            )
+            for capability in CAPABILITIES
+            for teacher in student.teachers
+        )
+        losses[student.split].append(loss)
+    return {split: 100 * (1 - fmean(values)) for split, values in losses.items()}

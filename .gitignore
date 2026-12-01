@@ -1,0 +1,17 @@
+/.venv/
+/.ruff_cache/
+/.pytest_cache/
+**/__pycache__/
+/frontend/node_modules/
+/frontend/playwright-report/
+/frontend/test-results/
+/src/genealogy_eval/dashboard_dist/
+/dist/
+/data/
+/private/
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm

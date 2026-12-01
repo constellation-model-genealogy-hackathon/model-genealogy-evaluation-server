@@ -1,0 +1,274 @@
+"""FastAPI entry point for the organizer API and same-origin dashboard."""
+
+import json
+import logging
+import os
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from time import time
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import StringConstraints, TypeAdapter
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from .challenge import Challenge, Submission, WireModel, read_challenge, unique_object
+from .errors import OrganizerError
+from .scoring import grade
+from .store import Principal, Store
+
+MAX_BODY_BYTES = 2 * 1024 * 1024
+DASHBOARD_BUILD = Path(__file__).with_name("dashboard_dist")
+bearer = HTTPBearer(auto_error=False, scheme_name="OrganizerKey")
+log = logging.getLogger(__name__)
+
+type TeamID = Annotated[
+    str, StringConstraints(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+]
+type RetryKey = Annotated[str | None, Header(alias="Idempotency-Key", pattern=r"^[!-~]{1,128}$")]
+
+
+class TeamName(WireModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class RequestBoundary:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        received = 0
+        started = False
+
+        async def bounded_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_BODY_BYTES:
+                    raise OrganizerError(413, "body_too_large", "JSON request is limited to 2 MiB.")
+            return message
+
+        async def secure_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["Referrer-Policy"] = "no-referrer"
+                headers["Content-Security-Policy"] = (
+                    "default-src 'self'; object-src 'none'; frame-ancestors 'none'; "
+                    "base-uri 'none'; form-action 'self'"
+                )
+            await send(message)
+
+        try:
+            await self.app(scope, bounded_receive, secure_send)
+        except Exception as error:
+            # Exception values may contain submitted payloads, keys, or private data.
+            log.error("Organizer request failed (%s)", type(error).__name__)
+            if started:
+                raise RuntimeError("Organizer response failed after sending headers.") from None
+            problem = OrganizerError(500, "internal_error", "Organizer request failed.")
+            await problem.response()(scope, receive, secure_send)
+
+
+def parse_body[T](data: bytes, model: type[T]) -> T:
+    try:
+        payload = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+        return TypeAdapter(model).validate_python(payload)
+    except (ValueError, OverflowError, RecursionError):
+        raise OrganizerError(
+            400, "invalid_request", "Invalid JSON or request shape. See the API guide."
+        ) from None
+
+
+async def read_body[T](request: Request, model: type[T]) -> T:
+    if (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        != "application/json"
+    ):
+        raise OrganizerError(415, "unsupported_content_type", "Use Content-Type: application/json.")
+    return await run_in_threadpool(parse_body, await request.body(), model)
+
+
+def create_app(
+    challenge: Challenge | None = None,
+    database: Path | None = None,
+    admin_key: str | None = None,
+    *,
+    clock: Callable[[], float] = time,
+    dashboard_build: Path = DASHBOARD_BUILD,
+) -> FastAPI:
+    admin_key = admin_key if admin_key is not None else os.environ.get("GENEALOGY_ADMIN_KEY", "")
+    if not (32 <= len(admin_key) <= 256 and all("!" <= char <= "~" for char in admin_key)):
+        raise ValueError(
+            "Set GENEALOGY_ADMIN_KEY to a high-entropy bearer key (32–256 visible ASCII characters)."
+        )
+    if challenge is None:
+        path = os.environ.get("GENEALOGY_CHALLENGE")
+        if not path:
+            raise ValueError("Set GENEALOGY_CHALLENGE to the organizer challenge JSON file.")
+        challenge = read_challenge(Path(path))
+    if database is None:
+        database = Path(os.environ.get("GENEALOGY_DATABASE", "data/organizer.sqlite3"))
+    store = Store(database, admin_key, challenge, clock=clock)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        store.open()
+        yield
+
+    app = FastAPI(
+        title="Model Genealogy Evaluation Server",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.add_middleware(RequestBoundary)
+
+    @app.exception_handler(OrganizerError)
+    async def organizer_error(_request: Request, error: OrganizerError) -> JSONResponse:
+        return error.response()
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, _error: RequestValidationError) -> JSONResponse:
+        return OrganizerError(400, "invalid_request", "Invalid API parameter.").response()
+
+    @app.exception_handler(HTTPException)
+    async def http_error(_request: Request, error: HTTPException) -> JSONResponse:
+        return OrganizerError(
+            error.status_code, "http_error", "Unsupported endpoint or method."
+        ).response()
+
+    def principal(
+        key: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> Principal:
+        return store.authenticate(key.credentials if key else "")
+
+    @app.get("/healthz")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/v1/challenge")
+    def manifest() -> dict[str, object]:
+        return store.challenge.manifest()
+
+    @app.get("/v1/me")
+    def identity(actor: Annotated[Principal, Depends(principal)]) -> dict[str, str | None]:
+        return {"role": "admin" if actor.is_admin else "team", "team_id": actor.team_id}
+
+    @app.post("/v1/teams", status_code=201)
+    async def create_team(
+        request: Request, actor: Annotated[Principal, Depends(principal)]
+    ) -> JSONResponse:
+        actor.require_admin()
+        body = await read_body(request, TeamName)
+        result = await run_in_threadpool(store.create_team, actor, body.name)
+        return JSONResponse(
+            result, status_code=201, headers={"Location": f"/v1/teams/{result['id']}"}
+        )
+
+    @app.get("/v1/teams")
+    def teams(actor: Annotated[Principal, Depends(principal)]) -> dict[str, object]:
+        return {"items": store.list_teams(actor)}
+
+    @app.get("/v1/teams/{team_id}")
+    def team(team_id: TeamID, actor: Annotated[Principal, Depends(principal)]) -> dict[str, object]:
+        return store.get_team(actor, team_id)
+
+    @app.patch("/v1/teams/{team_id}")
+    async def rename(
+        team_id: TeamID, request: Request, actor: Annotated[Principal, Depends(principal)]
+    ) -> dict[str, object]:
+        body = await read_body(request, TeamName)
+        return await run_in_threadpool(store.edit_team, actor, team_id, name=body.name)
+
+    @app.post("/v1/teams/{team_id}/api-key/rotate")
+    def rotate(
+        team_id: TeamID, actor: Annotated[Principal, Depends(principal)]
+    ) -> dict[str, object]:
+        return store.edit_team(actor, team_id)
+
+    @app.delete("/v1/teams/{team_id}", status_code=204)
+    def archive(team_id: TeamID, actor: Annotated[Principal, Depends(principal)]) -> Response:
+        store.archive_team(actor, team_id)
+        return Response(status_code=204)
+
+    @app.post(
+        "/v1/submissions",
+        status_code=201,
+        responses={
+            200: {"description": "Idempotent replay"},
+            429: {"description": "Team cooldown"},
+        },
+    )
+    async def submit(
+        request: Request,
+        actor: Annotated[Principal, Depends(principal)],
+        retry_key: RetryKey = None,
+    ) -> JSONResponse:
+        if actor.is_admin:
+            raise OrganizerError(403, "forbidden", "Submit with your team API key.")
+        submission = await read_body(request, Submission)
+
+        def process() -> JSONResponse:
+            try:
+                predictions = store.challenge.normalize(submission)
+            except ValueError as error:
+                raise OrganizerError(400, "invalid_submission", str(error)) from None
+            inserted, result = store.submit(
+                actor, predictions, grade(store.challenge, predictions), retry_key
+            )
+            return JSONResponse(result, status_code=201 if inserted else 200)
+
+        return await run_in_threadpool(process)
+
+    @app.get("/v1/teams/{team_id}/dashboard")
+    def dashboard(
+        team_id: TeamID, actor: Annotated[Principal, Depends(principal)]
+    ) -> dict[str, object]:
+        return store.dashboard(actor, team_id)
+
+    @app.get("/v1/teams/{team_id}/submissions/{submission_id}")
+    def detail(
+        team_id: TeamID, submission_id: TeamID, actor: Annotated[Principal, Depends(principal)]
+    ) -> dict[str, object]:
+        return store.submission_detail(actor, team_id, submission_id)
+
+    @app.get("/v1/live-results")
+    def public_results() -> dict[str, object]:
+        return {"best_public_scores": store.public_results()}
+
+    @app.get("/v1/admin/standings")
+    def standings(actor: Annotated[Principal, Depends(principal)]) -> dict[str, object]:
+        return {"items": store.standings(actor)}
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/dashboard", include_in_schema=False)
+    @app.get("/admin", include_in_schema=False)
+    @app.get("/compare", include_in_schema=False)
+    @app.get("/results", include_in_schema=False)
+    @app.get("/guide", include_in_schema=False)
+    def shell() -> FileResponse:
+        path = dashboard_build / "index.html"
+        if not path.is_file():
+            raise OrganizerError(
+                503, "dashboard_unavailable", "Build the dashboard before opening this page."
+            )
+        return FileResponse(path)
+
+    app.mount("/assets", StaticFiles(directory=dashboard_build / "assets", check_dir=False))
+    return app

@@ -1,0 +1,391 @@
+"""Team credentials, submission admission and durable score history."""
+
+import hashlib
+import json
+import os
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from hmac import compare_digest
+from math import ceil
+from pathlib import Path
+from secrets import token_urlsafe
+from time import time
+from uuid import UUID, uuid4
+
+from .challenge import COOLDOWN_SECONDS, Challenge, Normalized, Split, canonical_json
+from .errors import OrganizerError, invalid_key
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS challenge (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    fingerprint TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teams (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    api_key TEXT,
+    credential_version INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    archived_at REAL
+);
+CREATE TABLE IF NOT EXISTS submissions (
+    id TEXT PRIMARY KEY,
+    team_id TEXT NOT NULL REFERENCES teams(id),
+    submitted_at REAL NOT NULL,
+    predictions TEXT NOT NULL,
+    public_score REAL NOT NULL,
+    private_score REAL NOT NULL,
+    idempotency_key TEXT,
+    payload_sha256 TEXT NOT NULL,
+    UNIQUE (team_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS submissions_team_time
+    ON submissions (team_id, submitted_at DESC);
+"""
+
+STANDINGS = """
+WITH scores AS (
+    SELECT team_id, public_score, private_score,
+           max(public_score) OVER (PARTITION BY team_id) AS best_public_score,
+           max(private_score) OVER (PARTITION BY team_id) AS best_private_score,
+           row_number() OVER (
+               PARTITION BY team_id ORDER BY submitted_at DESC, rowid DESC
+           ) AS recency
+    FROM submissions
+)
+SELECT teams.id, teams.name, scores.public_score AS latest_public_score,
+       scores.private_score AS latest_private_score, best_public_score, best_private_score
+FROM teams LEFT JOIN scores ON scores.team_id = teams.id AND scores.recency = 1
+WHERE teams.archived_at IS NULL
+ORDER BY best_private_score DESC, teams.id
+"""
+
+
+def iso(timestamp: float | None) -> str | None:
+    return None if timestamp is None else datetime.fromtimestamp(timestamp, UTC).isoformat()
+
+
+@dataclass(frozen=True)
+class Principal:
+    team_id: str | None = None
+    key_version: int | None = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.team_id is None
+
+    def require_admin(self) -> None:
+        if not self.is_admin:
+            raise OrganizerError(403, "forbidden", "Organizer credentials are required.")
+
+
+def setup_database(path: Path) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if path.parent.stat().st_mode & 0o077:
+        raise ValueError("Set the organizer database directory permissions to 0700.")
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        if os.fstat(descriptor).st_mode & 0o077:
+            raise ValueError("Set the organizer database permissions to 0600.")
+    finally:
+        os.close(descriptor)
+
+
+def team_view(row: sqlite3.Row) -> dict[str, object]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "api_key": row["api_key"],
+        "created_at": iso(row["created_at"]),
+        "updated_at": iso(row["updated_at"]),
+        "archived_at": iso(row["archived_at"]),
+    }
+
+
+def score_view(row: sqlite3.Row, *, include_private_score: bool) -> dict[str, object]:
+    result = {
+        "id": row["id"],
+        "submitted_at": iso(row["submitted_at"]),
+        "public_score": row["public_score"],
+    }
+    if include_private_score:
+        result["private_score"] = row["private_score"]
+    return result
+
+
+class Store:
+    def __init__(
+        self, path: Path, admin_key: str, challenge: Challenge, *, clock: Callable[[], float] = time
+    ) -> None:
+        self.path = path.absolute()
+        self.admin_key = admin_key
+        self.challenge = challenge
+        self.clock = clock
+
+    def open(self) -> None:
+        setup_database(self.path)
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.executescript(SCHEMA)
+        fingerprint = self.challenge.fingerprint()
+        with self.transaction(write=True) as db:
+            db.execute("INSERT OR IGNORE INTO challenge VALUES (1, ?)", (fingerprint,))
+            row = db.execute("SELECT fingerprint FROM challenge").fetchone()
+            if row["fingerprint"] != fingerprint:
+                raise ValueError(
+                    "Challenge or scoring changed. Use a new database for the new challenge."
+                )
+
+    @contextmanager
+    def transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        try:
+            uri = self.path.as_uri() + "?mode=rw"
+            with closing(sqlite3.connect(uri, timeout=10, uri=True, isolation_level=None)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys = ON")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                with db:
+                    yield db
+        except sqlite3.Error:
+            raise OrganizerError(
+                503, "storage_unavailable", "Organizer storage is unavailable."
+            ) from None
+
+    def authenticate(self, token: str) -> Principal:
+        if not token or len(token) > 256 or not token.isascii():
+            raise invalid_key()
+        if compare_digest(token, self.admin_key):
+            return Principal()
+        try:
+            team_id = str(UUID(token.partition(".")[0]))
+        except ValueError:
+            raise invalid_key() from None
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+            if (
+                row is None
+                or row["archived_at"] is not None
+                or not compare_digest(token, row["api_key"])
+            ):
+                raise invalid_key()
+            return Principal(team_id, row["credential_version"])
+
+    def authorized_team(
+        self, db: sqlite3.Connection, principal: Principal, team_id: str
+    ) -> sqlite3.Row:
+        if not principal.is_admin and principal.team_id != team_id:
+            raise OrganizerError(404, "not_found", "Team not found.")
+        row = db.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+        if row is None:
+            raise OrganizerError(404, "not_found", "Team not found.")
+        if not principal.is_admin and (
+            row["archived_at"] is not None or row["credential_version"] != principal.key_version
+        ):
+            raise invalid_key()
+        return row
+
+    def create_team(self, principal: Principal, name: str) -> dict[str, object]:
+        principal.require_admin()
+        team_id = str(uuid4())
+        key = f"{team_id}.{token_urlsafe(32)}"
+        with self.transaction(write=True) as db:
+            now = self.clock()
+            row = db.execute(
+                "INSERT INTO teams (id, name, api_key, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) RETURNING *",
+                (team_id, name, key, now, now),
+            ).fetchone()
+            return team_view(row)
+
+    def list_teams(self, principal: Principal) -> list[dict[str, object]]:
+        principal.require_admin()
+        with self.transaction() as db:
+            rows = db.execute("SELECT * FROM teams ORDER BY archived_at IS NOT NULL, name, id")
+            return [team_view(row) for row in rows]
+
+    def get_team(self, principal: Principal, team_id: str) -> dict[str, object]:
+        with self.transaction() as db:
+            return team_view(self.authorized_team(db, principal, team_id))
+
+    def edit_team(
+        self, principal: Principal, team_id: str, *, name: str | None = None
+    ) -> dict[str, object]:
+        with self.transaction(write=True) as db:
+            row = self.authorized_team(db, principal, team_id)
+            if row["archived_at"] is not None:
+                raise OrganizerError(409, "archived_team", "This team is archived.")
+            now = self.clock()
+            if name is None:
+                key = f"{team_id}.{token_urlsafe(32)}"
+                row = db.execute(
+                    "UPDATE teams SET api_key = ?, credential_version = credential_version + 1, "
+                    "updated_at = ? WHERE id = ? RETURNING *",
+                    (key, now, team_id),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "UPDATE teams SET name = ?, updated_at = ? WHERE id = ? RETURNING *",
+                    (name, now, team_id),
+                ).fetchone()
+            return team_view(row)
+
+    def archive_team(self, principal: Principal, team_id: str) -> None:
+        principal.require_admin()
+        with self.transaction(write=True) as db:
+            row = self.authorized_team(db, principal, team_id)
+            if row["archived_at"] is None:
+                now = self.clock()
+                db.execute(
+                    "UPDATE teams SET api_key = NULL, credential_version = credential_version + 1, "
+                    "archived_at = ?, updated_at = ? WHERE id = ?",
+                    (now, now, team_id),
+                )
+
+    def summary(
+        self, db: sqlite3.Connection, team_id: str, *, include_private_score: bool
+    ) -> dict[str, object]:
+        latest = db.execute(
+            "SELECT id, submitted_at, public_score, private_score FROM submissions "
+            "WHERE team_id = ? ORDER BY submitted_at DESC, rowid DESC LIMIT 1",
+            (team_id,),
+        ).fetchone()
+        best = db.execute(
+            "SELECT max(public_score) AS public, max(private_score) AS private "
+            "FROM submissions WHERE team_id = ?",
+            (team_id,),
+        ).fetchone()
+        result = {
+            "server_time": iso(self.clock()),
+            "latest": score_view(latest, include_private_score=include_private_score)
+            if latest
+            else None,
+            "best_public_score": best["public"],
+            "next_submission_at": iso(latest["submitted_at"] + COOLDOWN_SECONDS)
+            if latest
+            else None,
+        }
+        if include_private_score:
+            result["best_private_score"] = best["private"]
+        return result
+
+    def submit(
+        self,
+        principal: Principal,
+        predictions: Normalized,
+        grades: dict[Split, float],
+        idempotency_key: str | None,
+    ) -> tuple[bool, dict[str, object]]:
+        team_id = principal.team_id
+        if team_id is None:
+            raise OrganizerError(403, "forbidden", "Submit with your team API key.")
+        payload = canonical_json(predictions)
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        with self.transaction(write=True) as db:
+            self.authorized_team(db, principal, team_id)
+            existing = db.execute(
+                "SELECT id, submitted_at, public_score, payload_sha256 FROM submissions "
+                "WHERE team_id = ? AND idempotency_key = ?",
+                (team_id, idempotency_key),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_sha256"] != digest:
+                    raise OrganizerError(
+                        409,
+                        "idempotency_conflict",
+                        "This retry key was used for a different submission.",
+                    )
+                return False, {
+                    "submission": score_view(existing, include_private_score=False),
+                    **self.summary(db, team_id, include_private_score=False),
+                }
+            last = db.execute(
+                "SELECT max(submitted_at) FROM submissions WHERE team_id = ?", (team_id,)
+            ).fetchone()[0]
+            now = self.clock()
+            if last is not None and now < last + COOLDOWN_SECONDS:
+                raise OrganizerError(
+                    429,
+                    "submission_cooldown",
+                    "Teams can submit once every 30 minutes.",
+                    retry_after=ceil(last + COOLDOWN_SECONDS - now),
+                )
+            row = db.execute(
+                "INSERT INTO submissions (id, team_id, submitted_at, predictions, public_score, "
+                "private_score, idempotency_key, payload_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "RETURNING id, submitted_at, public_score",
+                (
+                    str(uuid4()),
+                    team_id,
+                    now,
+                    payload,
+                    grades["public"],
+                    grades["private"],
+                    idempotency_key,
+                    digest,
+                ),
+            ).fetchone()
+            return True, {
+                "submission": score_view(row, include_private_score=False),
+                **self.summary(db, team_id, include_private_score=False),
+            }
+
+    def dashboard(self, principal: Principal, team_id: str) -> dict[str, object]:
+        with self.transaction() as db:
+            team = self.authorized_team(db, principal, team_id)
+            rows = db.execute(
+                "SELECT id, submitted_at, public_score, private_score FROM submissions "
+                "WHERE team_id = ? ORDER BY submitted_at DESC, rowid DESC",
+                (team_id,),
+            )
+            return {
+                "team": team_view(team),
+                "history": [
+                    score_view(row, include_private_score=principal.is_admin) for row in rows
+                ],
+                **self.summary(db, team_id, include_private_score=principal.is_admin),
+            }
+
+    def submission_detail(
+        self, principal: Principal, team_id: str, submission_id: str
+    ) -> dict[str, object]:
+        with self.transaction() as db:
+            self.authorized_team(db, principal, team_id)
+            row = db.execute(
+                "SELECT * FROM submissions WHERE team_id = ? AND id = ?", (team_id, submission_id)
+            ).fetchone()
+            if row is None:
+                raise OrganizerError(404, "not_found", "Submission not found.")
+            predictions = json.loads(row["predictions"])
+            return {
+                **score_view(row, include_private_score=principal.is_admin),
+                "students": [
+                    {
+                        "id": student_id,
+                        "teachers": student.teachers,
+                        "predictions": predictions[student_id],
+                        "reference": self.challenge.truth[student_id],
+                    }
+                    for student_id, student in self.challenge.students.items()
+                    if student.split == "public"
+                ],
+            }
+
+    def public_results(self) -> list[float]:
+        with self.transaction() as db:
+            return [
+                row[0]
+                for row in db.execute(
+                    "SELECT max(public_score) AS best FROM submissions "
+                    "JOIN teams ON teams.id = submissions.team_id WHERE teams.archived_at IS NULL "
+                    "GROUP BY team_id ORDER BY best DESC"
+                )
+            ]
+
+    def standings(self, principal: Principal) -> list[dict[str, object]]:
+        principal.require_admin()
+        with self.transaction() as db:
+            return [dict(row) for row in db.execute(STANDINGS)]

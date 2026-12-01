@@ -1,0 +1,29 @@
+{
+  "id": "genealogy-demo",
+  "token_scale_m": 10,
+  "students": {
+    "demo-public-a": {"split": "public", "teachers": ["demo-teacher-a", "demo-teacher-b", "demo-teacher-c"]},
+    "demo-public-b": {"split": "public", "teachers": ["demo-teacher-b", "demo-teacher-c"]},
+    "demo-private-a": {"split": "private", "teachers": ["demo-teacher-a", "demo-teacher-b", "demo-teacher-c"]}
+  },
+  "truth": {
+    "demo-public-a": {
+      "reasoning": {"demo-teacher-a": 12, "demo-teacher-b": 0, "demo-teacher-c": 0},
+      "math": {"demo-teacher-a": 1.4, "demo-teacher-b": 8, "demo-teacher-c": 0},
+      "IF": {"demo-teacher-a": 0, "demo-teacher-b": 0, "demo-teacher-c": 18},
+      "agentic": {"demo-teacher-a": 0, "demo-teacher-b": 0, "demo-teacher-c": 4}
+    },
+    "demo-public-b": {
+      "reasoning": {"demo-teacher-b": 0, "demo-teacher-c": 0},
+      "math": {"demo-teacher-b": 3, "demo-teacher-c": 4},
+      "IF": {"demo-teacher-b": 0, "demo-teacher-c": 14},
+      "agentic": {"demo-teacher-b": 0, "demo-teacher-c": 0}
+    },
+    "demo-private-a": {
+      "reasoning": {"demo-teacher-a": 0, "demo-teacher-b": 0, "demo-teacher-c": 17},
+      "math": {"demo-teacher-a": 0, "demo-teacher-b": 6, "demo-teacher-c": 0},
+      "IF": {"demo-teacher-a": 0, "demo-teacher-b": 2, "demo-teacher-c": 0},
+      "agentic": {"demo-teacher-a": 9, "demo-teacher-b": 0, "demo-teacher-c": 0}
+    }
+  }
+}
