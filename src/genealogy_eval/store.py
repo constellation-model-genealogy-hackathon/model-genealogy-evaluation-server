@@ -343,18 +343,30 @@ class Store:
         idempotency_key: str | None,
     ) -> tuple[bool, dict[str, object]]:
         team_id = self._submission_team(principal)
-        payload = canonical_json(predictions)
+        payload = canonical_json({"_submitted": predictions})
         digest = hashlib.sha256(payload.encode()).hexdigest()
         with self.transaction(write=True) as db:
             self.authorized_team(db, principal, team_id)
             existing = self._submission_retry(db, team_id, idempotency_key)
             if existing is not None:
                 if existing["payload_sha256"] != digest:
-                    # Before zero was canonicalized, an equivalent payload could hash differently.
-                    saved = db.execute(
-                        "SELECT predictions FROM submissions WHERE id = ?", (existing["id"],)
-                    ).fetchone()["predictions"]
-                    if json.loads(saved) != predictions:
+                    saved = json.loads(
+                        db.execute(
+                            "SELECT predictions FROM submissions WHERE id = ?", (existing["id"],)
+                        ).fetchone()["predictions"]
+                    )
+                    if "_submitted" not in saved and any(
+                        isinstance(cell, dict)
+                        for student in saved.values()
+                        for capability in student.values()
+                        for cell in capability.values()
+                    ):
+                        raise OrganizerError(
+                            409,
+                            "legacy_retry_unavailable",
+                            "Check submission history for this earlier entry.",
+                        )
+                    if saved.get("_submitted", saved) != predictions:
                         raise OrganizerError(
                             409,
                             "idempotency_conflict",
@@ -413,7 +425,22 @@ class Store:
             ).fetchone()
             if row is None:
                 raise OrganizerError(404, "not_found", "Submission not found.")
-            predictions = json.loads(row["predictions"])
+            saved = json.loads(row["predictions"])
+            if "_submitted" in saved:
+                predictions = saved["_submitted"]
+            else:
+                # Older rows cannot distinguish submitted variances from private defaults.
+                predictions = {
+                    student_id: {
+                        capability: {
+                            teacher: {"mean": cell["mean"]} if isinstance(cell, dict) else cell
+                            for teacher, cell in values.items()
+                        }
+                        for capability, values in saved[student_id].items()
+                    }
+                    for student_id, student in self.challenge.students.items()
+                    if student.split == "public"
+                }
             return {
                 **score_view(row, include_private_score=principal.is_admin),
                 "students": [

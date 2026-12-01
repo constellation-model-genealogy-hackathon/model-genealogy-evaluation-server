@@ -46,6 +46,7 @@ test("live team dashboard renders both heatmap encodings, and shows public stude
     const reference = page.getByRole("table", { name: "Reference heatmap" });
     await expect(prediction).toBeVisible();
     await expect(reference).toBeVisible();
+    await expect(prediction.getByTitle("Mean: 6M tokens.", { exact: true })).toBeVisible();
     const amount = prediction.getByTitle("Mean: 10M tokens. Variance: 4 M².");
     const probability = prediction.getByTitle("P(distilled) = 0.15", { exact: true });
     await expect(amount).toHaveCSS("background-color", /rgb\(/);
@@ -63,6 +64,9 @@ test("live team dashboard renders both heatmap encodings, and shows public stude
     await expect(reference).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     expect(browserErrors).toEqual([]);
+    await page.getByRole("link", { name: "API guide" }).click();
+    await expect(page.getByRole("heading", { name: "Submit predictions" })).toBeVisible();
+    await expect(page.getByText(/Brier|default variance|amount baseline/i)).toHaveCount(0);
 });
 
 test("organizers register and compare teams, team key rotation revokes the old key", async ({ page, request, context }) => {

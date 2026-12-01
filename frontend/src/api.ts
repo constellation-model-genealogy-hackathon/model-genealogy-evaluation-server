@@ -32,7 +32,7 @@ export interface Dashboard {
 export const capabilities = ["reasoning", "math", "IF", "agentic"] as const;
 export const capabilityNames = { reasoning: "Reasoning", math: "Math", IF: "IF", agentic: "Agentic" };
 export type Capability = (typeof capabilities)[number];
-export type Cell = number | { mean: number; variance: number };
+export type Cell = number | { mean: number; variance?: number };
 export interface StudentDetail {
     id: string;
     teachers: string[];
@@ -48,13 +48,6 @@ export interface Manifest {
     id: string;
     students: Record<string, { split: "public" | "private"; teachers: string[] }>;
     cooldown_seconds: number;
-    scoring: {
-        version: string;
-        token_scale_m: number;
-        default_variance: number;
-        presence_weight: number;
-        amount_thresholds_m: number[];
-    };
 }
 
 export interface Standing {

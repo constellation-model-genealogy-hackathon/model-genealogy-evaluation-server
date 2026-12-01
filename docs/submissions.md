@@ -5,8 +5,7 @@
 Send a JSON object to `POST /v1/submissions` using
 `Authorization: Bearer <team-api-key>` and `Content-Type: application/json`.
 The [synthetic sample](../examples/submission.synthetic.json) is a complete
-request body for the demo. Fetch `GET /v1/challenge` to load the current roster
-and scoring parameters.
+request body for the demo. Fetch `GET /v1/challenge` to load the current roster.
 
 The root object must contain exactly the student IDs in the manifest, including
 both splits. A student object can be empty. The four case-sensitive capability
@@ -17,13 +16,12 @@ maps any subset of that student's allowed teacher IDs to forecasts:
 | --- | --- | --- |
 | Probability | `0.8` | 80% probability the teacher contributed a positive amount |
 | Amount | `{"mean": 12, "variance": 4}` | Gaussian location of 12 million tokens and variance of 4 million-tokens squared (standard deviation 2 million) |
-| Amount with default variance | `{"mean": 12}` | Same location with standard deviation one quarter of the manifest's token scale |
+| Amount with default variance | `{"mean": 12}` | Mean forecast with variance omitted |
 | Omitted capability or teacher | Omitted or empty map | Probability zero for the corresponding cells |
 
 Mix formats cell by cell. Numbers must be finite. Means and variances must be
 nonnegative, and probabilities must be between zero and one. A zero variance
-means an exact point forecast. A mean of zero with the default positive variance
-implies a 50% probability of distillation. Use `0` or `{"mean":0,"variance":0}`
+means an exact point forecast. Use `0` or `{"mean":0,"variance":0}`
 to explicitly forecast none.
 
 The maximum body size is 2 MiB. An accepted request returns `201` and includes
@@ -36,7 +34,9 @@ returns `429` with `Retry-After` in whole seconds before the server reads the en
 Use a fresh `Idempotency-Key` header per intended entry (1–128 visible ASCII
 characters). A replay with the same normalized predictions returns `200` and
 the original score and submission ID, even during cooldown. Reusing the key with
-different predictions returns `409`. Invalid data receives `400`, invalid
+different predictions returns `409`. For older amount entries whose original
+variance fields were unavailable, use the submission history to confirm acceptance.
+Invalid data receives `400`, invalid
 credentials receive `401`, and unauthorized operations receive `403`.
 
 ## Dashboard and organizer access
@@ -44,7 +44,7 @@ credentials receive `401`, and unauthorized operations receive `403`.
 | Endpoint | Access and response |
 | --- | --- |
 | `GET /healthz` | Public service status |
-| `GET /v1/challenge` | Public manifest with both splits' student and teacher IDs, capabilities, cooldown, and scoring parameters |
+| `GET /v1/challenge` | Public manifest with both splits' student and teacher IDs, capabilities, and cooldown |
 | `GET /v1/me` | Bearer identity and the authenticated team's ID |
 | `POST /v1/teams` | Organizer registers a team with `{"name":"…"}` and receives its generated key |
 | `GET /v1/teams` | Organizer roster, including archived records |
@@ -68,7 +68,7 @@ are for practice because the reference lets teams reproduce correct forecasts.
 Organizers use the held-out scores for event judging and decide which entries
 are eligible for awards.
 
-## Scoring rule
+## Organizer-only scoring rule
 
 The loss is a weighted sum of two Brier-based terms. Both report formats are
 evaluated on the same prediction targets and weights.

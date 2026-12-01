@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Annotated, Literal, Self, TypedDict
+from typing import Annotated, Literal, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
@@ -42,7 +42,7 @@ type Prediction = Probability | Gaussian
 
 class Amount(TypedDict):
     mean: float
-    variance: float
+    variance: NotRequired[float]
 
 
 type Cell = float | Amount
@@ -101,6 +101,12 @@ class Challenge(WireModel):
             "students": {key: value.model_dump() for key, value in self.students.items()},
             "capabilities": CAPABILITIES,
             "cooldown_seconds": COOLDOWN_SECONDS,
+        }
+
+    def fingerprint(self) -> str:
+        # Preserve the persisted fingerprint format without publishing scoring parameters.
+        manifest = {
+            **self.manifest(),
             "scoring": {
                 "version": SCORING_VERSION,
                 "token_scale_m": self.token_scale_m,
@@ -110,8 +116,7 @@ class Challenge(WireModel):
             },
         }
 
-    def fingerprint(self) -> str:
-        payload = {"manifest": self.manifest(), "truth": self.truth}
+        payload = {"manifest": manifest, "truth": self.truth}
         return hashlib.sha256(canonical_json(payload).encode()).hexdigest()
 
     def normalize(self, submission: Submission) -> Normalized:
@@ -136,10 +141,10 @@ class Challenge(WireModel):
                     prediction = teachers.get(teacher, 0.0)
                     # Adding zero canonicalizes signed zeros while preserving all positive finite values.
                     if isinstance(prediction, Gaussian):
-                        variance = prediction.variance
-                        if variance is None:
-                            variance = self.default_variance
-                        cells[teacher] = {"mean": prediction.mean + 0.0, "variance": variance + 0.0}
+                        amount: Amount = {"mean": prediction.mean + 0.0}
+                        if prediction.variance is not None:
+                            amount["variance"] = prediction.variance + 0.0
+                        cells[teacher] = amount
                     else:
                         cells[teacher] = prediction + 0.0
                 result[student_id][capability] = cells

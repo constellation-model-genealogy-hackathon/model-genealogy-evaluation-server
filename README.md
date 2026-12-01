@@ -51,7 +51,7 @@ The challenge JSON uses the example's shape.
 
 - `id` identifies the challenge. `token_scale_m` is a representative positive
   amount in millions of tokens. It sets the scoring thresholds, probability
-  baseline, default variance, and heatmap scale. Choose and document it using
+  baseline and default variance. Choose and document it using
   the challenge design or public data before accepting submissions.
 - `students` maps every student ID to a `split` and an ordered, nonempty
   `teachers` list. The challenge has at least one student per split. Include

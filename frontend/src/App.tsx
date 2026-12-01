@@ -141,7 +141,6 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     request: Api; teamId: string; session: Session; replaceKey: (key: string) => void; suspendRevocation: (paused: boolean) => void; visit: Visit;
 }) {
     const resource = useResource<Dashboard>(request, `${teamPath(teamId)}/dashboard`, 10_000);
-    const manifest = useResource<Manifest>(publicApi, "/v1/challenge");
     const data = resource.data;
     const [selected, select] = useState<string>();
     const [name, setName] = useState<string>();
@@ -209,10 +208,9 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
                     </table>
                 </div>}
         </section>
-        {selected && (manifest.data ? <SubmissionExplorer
-            key={selected} request={request} teamId={teamId} id={selected}
-            scale={manifest.data.scoring.token_scale_m} close={() => select(undefined)}
-        /> : <p id="submission-detail" role="status">{manifest.error ?? "Loading challenge…"}</p>)}
+        {selected && <SubmissionExplorer
+            key={selected} request={request} teamId={teamId} id={selected} close={() => select(undefined)}
+        />}
         {!team.archived_at && <details className="panel team-settings">
             <summary>Team settings</summary>
             <form className="row-form" onSubmit={(event) => {
@@ -311,11 +309,7 @@ function Guide() {
             <p>Use a probability from 0 to 1 or an object with a mean in millions of tokens and optional variance in millions squared.
                 Omitted capabilities and teachers predict zero. Use the teacher IDs allowed for that student.</p>
             <Notice error={manifest.error} refresh={manifest.refresh} />
-            {manifest.data && <p>The default variance is <strong>{manifest.data.scoring.default_variance} M²</strong>.
-                Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.</p>}
-            <h2>Scoring</h2>
-            <p>Both formats use Brier loss for whether distillation occurred and threshold-based Brier loss for positive amounts.
-                Probability-only forecasts use the challenge’s fixed positive-amount baseline. Public scores and examples appear in your team dashboard.</p>
+            {manifest.data && <p>Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.</p>}
         </section>
     </>;
 }

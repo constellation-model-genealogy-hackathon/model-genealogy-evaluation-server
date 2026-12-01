@@ -11,11 +11,12 @@ def cell_loss(
     observed: float,
     thresholds: tuple[float, ...],
     scale: float,
+    default_variance: float,
 ) -> float:
     """Use Brier loss for presence and ranked probability loss for positive amounts."""
     if isinstance(prediction, dict):
         mean = prediction["mean"]
-        sigma = sqrt(prediction["variance"])
+        sigma = sqrt(prediction.get("variance", default_variance))
         presence = 0.5 * erfc((-mean / sigma) / sqrt(2)) if sigma else float(mean > 0)
     else:
         mean, sigma = 0.0, 0.0
@@ -48,6 +49,7 @@ def grade(challenge: Challenge, predictions: Normalized) -> dict[Split, float]:
                 challenge.truth[student_id][capability][teacher],
                 thresholds,
                 challenge.token_scale_m,
+                challenge.default_variance,
             )
             for capability in CAPABILITIES
             for teacher in student.teachers

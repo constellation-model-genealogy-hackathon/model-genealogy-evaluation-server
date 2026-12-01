@@ -49,11 +49,16 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     team = create_team(client)
     other = create_team(client)
     roster = client.get("/v1/challenge").json()
-    assert set(roster) == {"id", "students", "capabilities", "cooldown_seconds", "scoring"}
+    assert set(roster) == {"id", "students", "capabilities", "cooldown_seconds"}
     assert roster["students"]["demo-private-a"]["split"] == "private"
 
-    response = post(client, team)
+    retry = {"Idempotency-Key": "mixed-entry"}
+    response = post(client, team, **retry)
     assert response.status_code == 201
+    explicit_variance = deepcopy(SUBMISSION)
+    explicit_variance["demo-public-a"]["math"]["demo-teacher-b"]["variance"] = 6.25
+    assert post(client, team, explicit_variance, **retry).status_code == 409
+    assert post(client, team, **retry).status_code == 200
     assert response.headers["cache-control"] == "no-store"
     result = response.json()
     assert (
@@ -80,7 +85,8 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     assert [item["id"] for item in detail["students"]] == ["demo-public-a", "demo-public-b"]
     assert "private_score" not in detail
     first = detail["students"][0]
-    assert first["predictions"]["math"]["demo-teacher-b"] == {"mean": 6, "variance": 6.25}
+    assert first["predictions"]["reasoning"]["demo-teacher-a"] == {"mean": 10, "variance": 4}
+    assert first["predictions"]["math"]["demo-teacher-b"] == {"mean": 6}
     assert first["predictions"]["reasoning"]["demo-teacher-b"] == 0.15
     assert first["predictions"]["agentic"]["demo-teacher-b"] == 0.0
     assert first["reference"]["reasoning"]["demo-teacher-a"] == 12
@@ -253,7 +259,9 @@ def test_equivalent_signed_zero_replay_with_current_and_legacy_rows(service):
     }
     assert post(client, team, payload=unsigned, **retry).status_code == 200
     with closing(sqlite3.connect(database)) as db, db:
-        stored = json.loads(db.execute("SELECT predictions FROM submissions").fetchone()[0])
+        stored = json.loads(db.execute("SELECT predictions FROM submissions").fetchone()[0])[
+            "_submitted"
+        ]
         assert "-0.0" not in json.dumps(stored["demo-public-a"]["reasoning"])
         stored["demo-public-a"]["reasoning"].update(signed["reasoning"])
         legacy = store.canonical_json(stored)
@@ -262,5 +270,9 @@ def test_equivalent_signed_zero_replay_with_current_and_legacy_rows(service):
             (legacy, hashlib.sha256(legacy.encode()).hexdigest()),
         )
     replay = post(client, team, payload=unsigned, **retry)
-    assert replay.status_code == 200
-    assert replay.json()["submission"]["id"] == submission_id
+    assert replay.status_code == 409
+    assert replay.json()["error"]["code"] == "legacy_retry_unavailable"
+    detail = client.get(
+        f"/v1/teams/{team['id']}/submissions/{submission_id}", headers=auth(team["api_key"])
+    ).json()
+    assert detail["students"][0]["predictions"]["reasoning"]["demo-teacher-b"] == {"mean": 0}
