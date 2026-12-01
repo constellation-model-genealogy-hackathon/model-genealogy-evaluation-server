@@ -14,8 +14,8 @@ const students = [
     { name: "Qwen", logo: "qwen" },
 ];
 
-const teacherY = 92;
-const studentY = 340;
+const teacherY = 72;
+const studentY = 320;
 const startY = teacherY + 36;
 const endY = studentY - 34;
 const hoverRadius = 21;

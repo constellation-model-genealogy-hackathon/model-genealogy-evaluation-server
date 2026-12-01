@@ -148,8 +148,8 @@ button.metric-value {
     grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
     align-items: center;
     gap: clamp(2rem, 7vw, 7rem);
-    min-height: 49vh;
-    padding-block: clamp(2.5rem, 7vh, 5.5rem);
+    min-height: 43vh;
+    padding-block: clamp(1.25rem, 4.5vh, 3.5rem) clamp(0.85rem, 3vh, 2.5rem);
 }
 .splash-intro h1 { font-size: clamp(2.75rem, 7vw, 6rem); max-width: 12ch; }
 .splash-intro p { font-size: clamp(1rem, 1.9vw, 1.25rem); max-width: 36ch; margin-top: 1.2rem; color: var(--muted); }
@@ -272,7 +272,7 @@ table { border-collapse: collapse; width: 100%; text-align: left; font-variant-n
 }
 .lineage-controls:not(:focus-within) { clip-path: inset(50%); }
 .lineage-controls button { font-size: 0.8rem; }
-.lineage-board { position: relative; height: 405px; }
+.lineage-board { position: relative; height: 385px; }
 .lineage-board canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .lineage-models {
     position: absolute;
