@@ -5,6 +5,7 @@ import logging
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from time import time
 from typing import Annotated
@@ -110,6 +111,7 @@ def create_app(
     *,
     clock: Callable[[], float] = time,
     dashboard_build: Path = DASHBOARD_BUILD,
+    public_cutoff: float | None = None,
 ) -> FastAPI:
     admin_key = admin_key if admin_key is not None else os.environ.get("GENEALOGY_ADMIN_KEY", "")
     if not (32 <= len(admin_key) <= 256 and all("!" <= char <= "~" for char in admin_key)):
@@ -123,7 +125,17 @@ def create_app(
         challenge = read_challenge(Path(path))
     if database is None:
         database = Path(os.environ.get("GENEALOGY_DATABASE", "data/organizer.sqlite3"))
-    store = Store(database, admin_key, challenge, clock=clock)
+    if public_cutoff is None and (configured_cutoff := os.environ.get("GENEALOGY_PUBLIC_CUTOFF")):
+        try:
+            cutoff = datetime.fromisoformat(configured_cutoff)
+            if cutoff.utcoffset() is None:
+                raise ValueError
+            public_cutoff = cutoff.timestamp()
+        except (ValueError, OverflowError):
+            raise ValueError(
+                "GENEALOGY_PUBLIC_CUTOFF must be an ISO 8601 time with an offset."
+            ) from None
+    store = Store(database, admin_key, challenge, clock=clock, public_cutoff=public_cutoff)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -163,7 +175,7 @@ def create_app(
 
     @app.get("/v1/challenge")
     def manifest() -> dict[str, object]:
-        return store.challenge.manifest()
+        return {**store.challenge.manifest(), **store.public_schedule()}
 
     @app.get("/v1/me")
     def identity(actor: Annotated[Principal, Depends(principal)]) -> dict[str, str | None]:
@@ -211,6 +223,7 @@ def create_app(
         status_code=201,
         responses={
             200: {"description": "Idempotent replay"},
+            403: {"description": "Organizer key or submissions closed"},
             429: {"description": "Team cooldown"},
         },
     )

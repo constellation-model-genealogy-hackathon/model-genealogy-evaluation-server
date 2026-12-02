@@ -71,6 +71,14 @@ at initialization. Start with a separate database when changing the challenge
 or testing another version. Use SQLite's backup API for a consistent backup of
 an active database in WAL mode.
 
+Set `GENEALOGY_PUBLIC_CUTOFF` to an ISO 8601 timestamp with an explicit
+offset on every worker to schedule the announced deadline. For the December 5
+event, use `2026-12-05T18:30:00-08:00`. The last 30 minutes use a five-minute
+cooldown. The server accepts new entries for ten additional minutes without a
+team cooldown and closes admission at the end of that interval. Keep this
+additional window organizer-only. An unset cutoff leaves the ordinary demo
+admission schedule in effect.
+
 The production build is served from the same origin as the API. Use an HTTPS
 reverse proxy and pass the administrator key through your deployment secret
 store. For local development, the shell and API use the same loopback port.

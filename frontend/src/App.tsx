@@ -136,17 +136,34 @@ function Admin({ request, visit }: { request: Api; visit: Visit }) {
     </>;
 }
 
-function Countdown({ next, serverTime, received }: { next: string | null; serverTime: string; received: number }) {
+const deadlineFormat = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
+
+function SubmissionTiming({ data, received }: { data: Dashboard; received: number }) {
     const [now, setNow] = useState(Date.now);
     useEffect(() => {
         const timer = window.setInterval(() => setNow(Date.now()), 1000);
         return () => window.clearInterval(timer);
     }, []);
-    const serverNow = Date.parse(serverTime) + Math.max(0, now - received);
-    const remaining = next ? Math.max(0, Math.ceil((Date.parse(next) - serverNow) / 1000)) : 0;
-    return <>{remaining
-        ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`
-        : "Ready"}</>;
+    const serverNow = Date.parse(data.server_time) + Math.max(0, now - received);
+    const deadline = data.submission_deadline;
+    const reduced = data.reduced_cooldown_from;
+    const closed = !!data.team.archived_at || (!!deadline && serverNow >= Date.parse(deadline));
+    const minutes = reduced && serverNow >= Date.parse(reduced) ? (data.reduced_cooldown_seconds ?? 300) / 60 : 30;
+    const remaining = data.next_submission_at
+        ? Math.max(0, Math.ceil((Date.parse(data.next_submission_at) - serverNow) / 1000)) : 0;
+    const noTimeLeft = !data.next_submission_at && !!deadline && !!data.latest
+        && Date.parse(data.latest.submitted_at) + minutes * 60_000 >= Date.parse(deadline);
+    const display = closed ? "Closed" : noTimeLeft ? "Cooling down" : remaining
+        ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}` : "Ready";
+    return <>
+        <div className="metric-value">{display}</div>
+        <small>{deadline ? <>Deadline <time dateTime={deadline}>{deadlineFormat.format(Date.parse(deadline))}</time>
+            {!closed && <><br />One submission every {minutes} minutes</>}</>
+            : "One submission every 30 minutes"}</small>
+    </>;
 }
 
 function Workspace({ request, teamId, session, replaceKey, suspendRevocation, visit }: {
@@ -193,9 +210,7 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
             </section>
             <section className="metric cooldown">
                 <h2>Next submission</h2>
-                <div className="metric-value">{team.archived_at ? "Closed"
-                    : <Countdown next={data.next_submission_at} serverTime={data.server_time} received={resource.updated!} />}</div>
-                <small>One submission every 30 minutes</small>
+                <SubmissionTiming data={data} received={resource.updated!} />
             </section>
         </div>
         <p className="secondary-scores">
@@ -346,7 +361,18 @@ function Guide() {
             <p>Use a probability from 0 to 1 or an object with a mean in millions of tokens and optional variance in millions squared.
                 Capabilities and teachers may be omitted. Use only the teacher IDs allowed for that student.</p>
             <Notice error={manifest.error} refresh={manifest.refresh} />
-            {manifest.data && <p>Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.</p>}
+            {manifest.data && <p>
+                Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.
+                {manifest.data.reduced_cooldown_from && manifest.data.reduced_cooldown_seconds &&
+                    <> The cooldown drops to {manifest.data.reduced_cooldown_seconds / 60} minutes at{" "}
+                        <time dateTime={manifest.data.reduced_cooldown_from}>
+                            {deadlineFormat.format(Date.parse(manifest.data.reduced_cooldown_from))}
+                        </time>.</>}
+                {manifest.data.submission_deadline && <> Submit by{" "}
+                    <time dateTime={manifest.data.submission_deadline}>
+                        {deadlineFormat.format(Date.parse(manifest.data.submission_deadline))}
+                    </time>.</>}
+            </p>}
         </section>
     </>;
 }

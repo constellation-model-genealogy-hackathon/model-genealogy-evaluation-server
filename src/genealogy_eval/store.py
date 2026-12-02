@@ -20,6 +20,9 @@ from .errors import OrganizerError, invalid_key
 from .scoring import grade
 
 SQLITE_TIMEOUT_SECONDS = 10
+FINAL_WINDOW_SECONDS = 30 * 60
+FINAL_COOLDOWN_SECONDS = 5 * 60
+GRACE_SECONDS = 10 * 60
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS challenge (
@@ -122,12 +125,19 @@ def score_view(row: sqlite3.Row, *, include_private_score: bool) -> dict[str, ob
 
 class Store:
     def __init__(
-        self, path: Path, admin_key: str, challenge: Challenge, *, clock: Callable[[], float] = time
+        self,
+        path: Path,
+        admin_key: str,
+        challenge: Challenge,
+        *,
+        clock: Callable[[], float] = time,
+        public_cutoff: float | None = None,
     ) -> None:
         self.path = path.absolute()
         self.admin_key = admin_key
         self.challenge = challenge
         self.clock = clock
+        self.public_cutoff = public_cutoff
 
     def open(self) -> None:
         setup_database(self.path)
@@ -283,15 +293,20 @@ class Store:
             "FROM submissions WHERE team_id = ?",
             (team_id,),
         ).fetchone()
+        now = self.clock()
+        next_at = self._next_admission(latest["submitted_at"]) if latest else None
+        if self.public_cutoff is not None and (
+            now >= self.public_cutoff or (next_at is not None and next_at >= self.public_cutoff)
+        ):
+            next_at = None
         result = {
-            "server_time": iso(self.clock()),
+            **self.public_schedule(),
+            "server_time": iso(now),
             "latest": score_view(latest, include_private_score=include_private_score)
             if latest
             else None,
             "best_public_score": best["public"],
-            "next_submission_at": iso(latest["submitted_at"] + COOLDOWN_SECONDS)
-            if latest
-            else None,
+            "next_submission_at": iso(next_at),
         }
         if include_private_score:
             result["best_private_score"] = best["private"]
@@ -315,26 +330,47 @@ class Store:
             (team_id, idempotency_key),
         ).fetchone()
 
-    @staticmethod
-    def _check_cooldown(db: sqlite3.Connection, team_id: str, now: float) -> None:
+    def public_schedule(self) -> dict[str, object]:
+        if self.public_cutoff is None:
+            return {}
+        return {
+            "submission_deadline": iso(self.public_cutoff),
+            "reduced_cooldown_from": iso(self.public_cutoff - FINAL_WINDOW_SECONDS),
+            "reduced_cooldown_seconds": FINAL_COOLDOWN_SECONDS,
+        }
+
+    def _next_admission(self, last: float) -> float:
+        regular = last + COOLDOWN_SECONDS
+        if self.public_cutoff is None:
+            return regular
+        reduced = max(self.public_cutoff - FINAL_WINDOW_SECONDS, last + FINAL_COOLDOWN_SECONDS)
+        return min(regular, reduced, self.public_cutoff)
+
+    def _check_admission(self, db: sqlite3.Connection, team_id: str, now: float) -> None:
+        if self.public_cutoff is not None and now >= self.public_cutoff:
+            if now >= self.public_cutoff + GRACE_SECONDS:
+                raise OrganizerError(403, "submissions_closed", "Submissions are closed.")
+            return
         last = db.execute(
             "SELECT max(submitted_at) FROM submissions WHERE team_id = ?", (team_id,)
         ).fetchone()[0]
-        if last is not None and now < last + COOLDOWN_SECONDS:
-            raise OrganizerError(
-                429,
-                "submission_cooldown",
-                "Teams can submit once every 30 minutes.",
-                retry_after=ceil(last + COOLDOWN_SECONDS - now),
-            )
+        if last is not None:
+            next_at = self._next_admission(last)
+            if now < next_at:
+                raise OrganizerError(
+                    429,
+                    "submission_cooldown",
+                    "Your team is in its submission cooldown.",
+                    retry_after=ceil(next_at - now),
+                )
 
     def check_submission_window(self, principal: Principal, idempotency_key: str | None) -> None:
-        """Reject ordinary cooldown requests before reading or expanding their JSON."""
+        """Reject ineligible new entries before reading or expanding their JSON."""
         team_id = self._submission_team(principal)
         with self.transaction() as db:
             self.authorized_team(db, principal, team_id)
             if self._submission_retry(db, team_id, idempotency_key) is None:
-                self._check_cooldown(db, team_id, self.clock())
+                self._check_admission(db, team_id, self.clock())
 
     def submit(
         self,
@@ -377,7 +413,7 @@ class Store:
                     **self.summary(db, team_id, include_private_score=False),
                 }
             now = self.clock()
-            self._check_cooldown(db, team_id, now)
+            self._check_admission(db, team_id, now)
             grades = grade(self.challenge, predictions)
             row = db.execute(
                 "INSERT INTO submissions (id, team_id, submitted_at, predictions, public_score, "

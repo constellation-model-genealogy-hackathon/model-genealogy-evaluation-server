@@ -26,9 +26,11 @@ to explicitly forecast none.
 
 The maximum body size is 2 MiB. An accepted request returns `201` and includes
 the submission ID and public score, latest and best public scores, and the next
-eligible submission timestamp. Only accepted requests consume the 30-minute
-cooldown. It applies to the stable team ID across restarts, workers sharing the
-database, and key rotations. An attempt to submit a new entry during cooldown
+eligible submission timestamp before the announced deadline. Only accepted
+requests start a cooldown. It is based on the stable team ID across restarts,
+workers sharing the database, and key rotations. The regular cooldown is 30
+minutes and drops to five minutes for the final 30 minutes before a configured
+deadline. The challenge manifest supplies the announced deadline and transition. An attempt to submit a new entry during cooldown
 returns `429` with `Retry-After` in whole seconds before the server reads the entry.
 
 Use a fresh `Idempotency-Key` header per intended entry (1–128 visible ASCII
@@ -44,7 +46,7 @@ credentials receive `401`, and unauthorized operations receive `403`.
 | Endpoint | Access and response |
 | --- | --- |
 | `GET /healthz` | Public service status |
-| `GET /v1/challenge` | Public manifest with both splits' student and teacher IDs, capabilities, and cooldown |
+| `GET /v1/challenge` | Public manifest with both splits' student and teacher IDs, capabilities, cooldown, and the announced deadline when configured |
 | `GET /v1/me` | Bearer identity and the authenticated team's ID |
 | `POST /v1/teams` | Organizer registers a team with `{"name":"…"}` and receives its generated key |
 | `GET /v1/teams` | Organizer roster, including archived records |

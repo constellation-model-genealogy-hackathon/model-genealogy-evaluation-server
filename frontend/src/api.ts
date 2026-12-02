@@ -19,7 +19,13 @@ export interface Score {
     private_score: number;
 }
 
-export interface Dashboard {
+export interface PublicSchedule {
+    submission_deadline?: string;
+    reduced_cooldown_from?: string;
+    reduced_cooldown_seconds?: number;
+}
+
+export interface Dashboard extends PublicSchedule {
     team: Team;
     latest: Score | null;
     history: Score[];
@@ -44,7 +50,7 @@ export interface Detail extends Score {
     students: StudentDetail[];
 }
 
-export interface Manifest {
+export interface Manifest extends PublicSchedule {
     id: string;
     students: Record<string, { split: "public" | "private"; teachers: string[] }>;
     cooldown_seconds: number;

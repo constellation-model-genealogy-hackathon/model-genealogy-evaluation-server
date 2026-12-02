@@ -4,6 +4,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
 
@@ -294,3 +295,79 @@ def test_equivalent_signed_zero_replay_with_current_and_legacy_rows(service):
         f"/v1/teams/{team['id']}/submissions/{submission_id}", headers=auth(team["api_key"])
     ).json()
     assert detail["students"][0]["predictions"]["reasoning"]["demo-teacher-b"] == {"mean": 0}
+
+
+def test_scheduled_submission_boundaries_and_private_grace(tmp_path, monkeypatch):
+    challenge = read_challenge(EXAMPLES / "challenge.synthetic.json")
+    deadline = datetime.fromisoformat("2026-12-05T18:30:00-08:00").timestamp()
+    clock = [deadline - 35 * 60]
+    monkeypatch.setenv("GENEALOGY_PUBLIC_CUTOFF", store.iso(deadline))
+    app = create_app(challenge, tmp_path / "organizer.db", ADMIN, clock=lambda: clock[0])
+
+    with TestClient(app) as client:
+        team = create_team(client)
+        other = create_team(client, "Other team")
+        announced = {
+            "submission_deadline": store.iso(deadline),
+            "reduced_cooldown_from": store.iso(deadline - 30 * 60),
+            "reduced_cooldown_seconds": 300,
+        }
+        assert (
+            client.get("/v1/challenge").json()
+            == json.loads(json.dumps(challenge.manifest())) | announced
+        )
+        first = post(client, team)
+        assert first.status_code == 201
+        assert first.json()["next_submission_at"] == announced["reduced_cooldown_from"]
+
+        def retry_after(team, expected):
+            response = post(client, team)
+            assert response.status_code == 429
+            assert response.headers["Retry-After"] == str(expected)
+
+        retry_after(team, 300)
+        clock[0] = deadline - 32 * 60
+        assert post(client, other).status_code == 201
+        clock[0] = deadline - 30 * 60 - 0.5
+        retry_after(team, 1)
+        clock[0] = deadline - 30 * 60
+        assert post(client, team).status_code == 201
+        retry_after(team, 300)
+        retry_after(other, 180)
+        clock[0] += 3 * 60
+        assert post(client, other).status_code == 201
+        retry_after(team, 120)
+        clock[0] += 2 * 60
+        assert post(client, team).status_code == 201
+
+        clock[0] = deadline - 1
+        last_before = post(client, team)
+        assert last_before.status_code == 201
+        assert last_before.json()["next_submission_at"] is None
+        retry_after(team, 1)
+
+        clock[0] = deadline
+        paths = [post(client, team) for _ in range(3)]
+        assert all(response.status_code == 201 for response in paths)
+        assert len({response.json()["submission"]["id"] for response in paths}) == 3
+        assert all(response.json()["next_submission_at"] is None for response in paths)
+        clock[0] = deadline + 599.9
+        retry_key = {"Idempotency-Key": "last-accepted"}
+        last = post(client, team, **retry_key)
+        assert last.status_code == 201
+        clock[0] = deadline + 600
+        closed = post(client, team)
+        assert closed.status_code == 403
+        assert closed.json() == {
+            "error": {"code": "submissions_closed", "message": "Submissions are closed."}
+        }
+        assert "Retry-After" not in closed.headers
+        assert post(client, other).status_code == 403
+        replay = post(client, team, **retry_key)
+        assert replay.status_code == 200
+        assert replay.json()["submission"] == last.json()["submission"]
+
+        view = client.get(f"/v1/teams/{team['id']}/dashboard", headers=auth(team["api_key"])).json()
+        assert view["latest"]["private_score"] is not None
+        assert view["submission_deadline"] == announced["submission_deadline"]
+        assert view["next_submission_at"] is None
