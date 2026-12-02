@@ -222,7 +222,7 @@ def create_app(
         "/v1/submissions",
         status_code=201,
         responses={
-            200: {"description": "Public dry-run score or idempotent replay"},
+            200: {"description": "Public dry-run scores or idempotent replay"},
             403: {"description": "Organizer key or submissions closed"},
             429: {"description": "Team cooldown"},
         },
@@ -243,7 +243,10 @@ def create_app(
             except ValueError as error:
                 raise OrganizerError(400, "invalid_submission", str(error)) from None
             if dry_run:
-                return JSONResponse({"public_score": store.preview(actor, predictions)})
+                overall, student_scores = store.preview(actor, predictions)
+                return JSONResponse(
+                    {"public_score": overall, "public_student_scores": student_scores}
+                )
             inserted, result = store.submit(actor, predictions, retry_key)
             return JSONResponse(result, status_code=201 if inserted else 200)
 

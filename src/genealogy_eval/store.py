@@ -365,7 +365,9 @@ class Store:
             if self._submission_retry(db, team_id, idempotency_key) is None:
                 self._check_admission(db, team_id, self.clock())
 
-    def preview(self, principal: Principal, predictions: Normalized) -> float:
+    def preview(
+        self, principal: Principal, predictions: Normalized
+    ) -> tuple[float, dict[str, float]]:
         team_id = self._submission_team(principal)
         with self.transaction() as db:
             self.authorized_team(db, principal, team_id)

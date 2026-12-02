@@ -35,8 +35,9 @@ returns `429` with `Retry-After` in whole seconds before the server reads the en
 
 For practice, use `POST /v1/submissions?dry_run=true` with the team key. Include
 every public student. Private students can be omitted. The response is `200`
-with `{"public_score": ...}`. Dry runs can run during a cooldown and leave the
-dashboard, standings, and team cooldown unchanged.
+with `public_score` and `public_student_scores`, a map from each public student
+ID to its score. Dry runs can run during a cooldown and leave the dashboard,
+standings, and team cooldown unchanged.
 
 Use a fresh `Idempotency-Key` header per intended entry (1–128 visible ASCII
 characters). A replay with the same normalized predictions returns `200` and

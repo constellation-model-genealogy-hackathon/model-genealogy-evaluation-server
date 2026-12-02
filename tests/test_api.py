@@ -121,11 +121,15 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
 
 
 def test_dry_run_scores_only_public_without_using_cooldown(service):
-    client, _, _, _ = service
+    client, _, _, challenge = service
     team = create_team(client)
     headers = auth(team["api_key"]) | {"Idempotency-Key": "first-entry"}
     path = "/v1/submissions?dry_run=true"
-    public_predictions = {key: value for key, value in SUBMISSION.items() if "public" in key}
+    public_predictions = {
+        key: SUBMISSION[key]
+        for key, student in challenge.students.items()
+        if student.split == "public"
+    }
     dashboard = f"/v1/teams/{team['id']}/dashboard"
 
     assert client.post(path, json=public_predictions).status_code == 401
@@ -138,9 +142,28 @@ def test_dry_run_scores_only_public_without_using_cooldown(service):
     assert client.get(dashboard, headers=headers).json() == initial
     assert client.get("/v1/live-results").json() == {"best_public_scores": []}
 
+    improved = deepcopy(public_predictions)
+    improved["demo-public-a"] = {
+        capability: {
+            teacher: {"mean": amount, "variance": 0.0} for teacher, amount in teachers.items()
+        }
+        for capability, teachers in challenge.truth["demo-public-a"].items()
+    }
+    improved_scores = client.post(path, json=improved, headers=headers).json()
+    previous_scores = preview.json()["public_student_scores"]
+    assert improved_scores["public_student_scores"] == previous_scores | {"demo-public-a": 100.0}
+    assert improved_scores["public_score"] > preview.json()["public_score"]
+
     official = client.post("/v1/submissions", json=SUBMISSION, headers=headers)
     assert official.status_code == 201
-    assert preview.json() == {"public_score": official.json()["submission"]["public_score"]}
+    scores = preview.json()
+    assert set(scores) == {"public_score", "public_student_scores"}
+    assert set(scores["public_student_scores"]) == set(public_predictions)
+    assert scores["public_score"] == official.json()["submission"]["public_score"]
+    assert scores["public_score"] == pytest.approx(
+        sum(scores["public_student_scores"].values()) / len(public_predictions)
+    )
+    assert "public_student_scores" not in official.json()["submission"]
     after = client.get(dashboard, headers=headers).json()
     assert client.post(path, json=public_predictions, headers=headers).json() == preview.json()
     assert client.get(dashboard, headers=headers).json() == after

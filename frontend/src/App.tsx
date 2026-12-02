@@ -360,8 +360,8 @@ function Guide() {
 }`}</pre>
             <p>Use a probability from 0 to 1 or an object with a mean in millions of tokens and optional variance in millions squared.
                 Capabilities and teachers may be omitted. Use only the teacher IDs allowed for that student.</p>
-            <p>Add <code>?dry_run=true</code> to the URL for a public score without using a submission slot.
-                Include every public student. Official entries return both scores.</p>
+            <p>Add <code>?dry_run=true</code> to get an overall public score and a score for each public student without using a submission slot.
+                Include every public student. Official entries return both overall scores.</p>
             <Notice error={manifest.error} refresh={manifest.refresh} />
             {manifest.data && <p>
                 Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.
