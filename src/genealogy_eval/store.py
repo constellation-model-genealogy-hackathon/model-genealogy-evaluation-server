@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 from .challenge import COOLDOWN_SECONDS, Challenge, Normalized, canonical_json
 from .errors import OrganizerError, invalid_key
-from .scoring import grade
+from .scoring import grade, grade_split
 
 SQLITE_TIMEOUT_SECONDS = 10
 FINAL_WINDOW_SECONDS = 30 * 60
@@ -112,15 +112,13 @@ def team_view(row: sqlite3.Row) -> dict[str, object]:
     }
 
 
-def score_view(row: sqlite3.Row, *, include_private_score: bool) -> dict[str, object]:
-    result = {
+def score_view(row: sqlite3.Row) -> dict[str, object]:
+    return {
         "id": row["id"],
         "submitted_at": iso(row["submitted_at"]),
         "public_score": row["public_score"],
+        "private_score": row["private_score"],
     }
-    if include_private_score:
-        result["private_score"] = row["private_score"]
-    return result
 
 
 class Store:
@@ -280,9 +278,7 @@ class Store:
                     (now, now, team_id),
                 )
 
-    def summary(
-        self, db: sqlite3.Connection, team_id: str, *, include_private_score: bool
-    ) -> dict[str, object]:
+    def summary(self, db: sqlite3.Connection, team_id: str) -> dict[str, object]:
         latest = db.execute(
             "SELECT id, submitted_at, public_score, private_score FROM submissions "
             "WHERE team_id = ? ORDER BY submitted_at DESC, rowid DESC LIMIT 1",
@@ -299,18 +295,14 @@ class Store:
             now >= self.public_cutoff or (next_at is not None and next_at >= self.public_cutoff)
         ):
             next_at = None
-        result = {
+        return {
             **self.public_schedule(),
             "server_time": iso(now),
-            "latest": score_view(latest, include_private_score=include_private_score)
-            if latest
-            else None,
+            "latest": score_view(latest) if latest else None,
             "best_public_score": best["public"],
+            "best_private_score": best["private"],
             "next_submission_at": iso(next_at),
         }
-        if include_private_score:
-            result["best_private_score"] = best["private"]
-        return result
 
     @staticmethod
     def _submission_team(principal: Principal) -> str:
@@ -325,7 +317,8 @@ class Store:
         if idempotency_key is None:
             return None
         return db.execute(
-            "SELECT id, submitted_at, public_score, payload_sha256 FROM submissions "
+            "SELECT id, submitted_at, public_score, private_score, payload_sha256 "
+            "FROM submissions "
             "WHERE team_id = ? AND idempotency_key = ?",
             (team_id, idempotency_key),
         ).fetchone()
@@ -372,6 +365,12 @@ class Store:
             if self._submission_retry(db, team_id, idempotency_key) is None:
                 self._check_admission(db, team_id, self.clock())
 
+    def preview(self, principal: Principal, predictions: Normalized) -> float:
+        team_id = self._submission_team(principal)
+        with self.transaction() as db:
+            self.authorized_team(db, principal, team_id)
+        return grade_split(self.challenge, predictions, "public")
+
     def submit(
         self,
         principal: Principal,
@@ -409,8 +408,8 @@ class Store:
                             "This retry key was used for a different submission.",
                         )
                 return False, {
-                    "submission": score_view(existing, include_private_score=False),
-                    **self.summary(db, team_id, include_private_score=False),
+                    "submission": score_view(existing),
+                    **self.summary(db, team_id),
                 }
             now = self.clock()
             self._check_admission(db, team_id, now)
@@ -418,7 +417,7 @@ class Store:
             row = db.execute(
                 "INSERT INTO submissions (id, team_id, submitted_at, predictions, public_score, "
                 "private_score, idempotency_key, payload_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "RETURNING id, submitted_at, public_score",
+                "RETURNING id, submitted_at, public_score, private_score",
                 (
                     str(uuid4()),
                     team_id,
@@ -431,8 +430,8 @@ class Store:
                 ),
             ).fetchone()
             return True, {
-                "submission": score_view(row, include_private_score=False),
-                **self.summary(db, team_id, include_private_score=False),
+                "submission": score_view(row),
+                **self.summary(db, team_id),
             }
 
     def dashboard(self, principal: Principal, team_id: str) -> dict[str, object]:
@@ -445,8 +444,8 @@ class Store:
             )
             return {
                 "team": team_view(team),
-                "history": [score_view(row, include_private_score=True) for row in rows],
-                **self.summary(db, team_id, include_private_score=True),
+                "history": [score_view(row) for row in rows],
+                **self.summary(db, team_id),
             }
 
     def submission_detail(
@@ -476,7 +475,7 @@ class Store:
                     if student.split == "public"
                 }
             return {
-                **score_view(row, include_private_score=True),
+                **score_view(row),
                 "students": [
                     {
                         "id": student_id,

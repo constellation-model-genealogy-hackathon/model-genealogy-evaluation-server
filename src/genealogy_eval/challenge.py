@@ -53,7 +53,7 @@ type Truth = dict[ModelID, dict[Capability, dict[ModelID, Nonnegative]]]
 
 
 class Submission(RootModel[Predictions]):
-    """Every configured student is required. Missing capabilities and teachers predict zero."""
+    """Missing capabilities and teachers predict zero."""
 
 
 class Student(WireModel):
@@ -119,17 +119,23 @@ class Challenge(WireModel):
         payload = {"manifest": manifest, "truth": self.truth}
         return hashlib.sha256(canonical_json(payload).encode()).hexdigest()
 
-    def normalize(self, submission: Submission) -> Normalized:
+    def normalize(self, submission: Submission, *, public_only: bool = False) -> Normalized:
         predictions = submission.root
-        if predictions.keys() != self.students.keys():
-            missing = self.students.keys() - predictions.keys()
-            message = "Submission must contain exactly the student IDs in /v1/challenge."
+        required = {
+            student_id
+            for student_id, student in self.students.items()
+            if not public_only or student.split == "public"
+        }
+        missing = required - predictions.keys()
+        if missing or predictions.keys() - self.students.keys():
+            scope = "all public" if public_only else "all"
+            message = f"Use student IDs from /v1/challenge and include {scope} students."
             if missing:
                 message += f" Missing: {', '.join(sorted(missing)[:5])}."
             raise ValueError(message)
         result: Normalized = {}
-        for student_id, student in self.students.items():
-            values = predictions[student_id]
+        for student_id, values in predictions.items():
+            student = self.students[student_id]
             result[student_id] = {}
             allowed_teachers = set(student.teachers)
             for capability in CAPABILITIES:

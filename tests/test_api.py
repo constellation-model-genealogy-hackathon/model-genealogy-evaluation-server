@@ -59,7 +59,8 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     explicit_variance = deepcopy(SUBMISSION)
     explicit_variance["demo-public-a"]["math"]["demo-teacher-b"]["variance"] = 6.25
     assert post(client, team, explicit_variance, **retry).status_code == 409
-    assert post(client, team, **retry).status_code == 200
+    replay = post(client, team, **retry)
+    assert replay.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     result = response.json()
     assert (
@@ -67,11 +68,14 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
         == result["best_public_score"]
         == pytest.approx(91.552868)
     )
-    assert set(result["latest"]) == {"id", "public_score", "submitted_at"}
     path = f"/v1/teams/{team['id']}"
     dashboard = client.get(path + "/dashboard", headers=auth(team["api_key"])).json()
     private_score = pytest.approx(75.877545)
-    assert dashboard["history"] == [result["submission"] | {"private_score": private_score}]
+    assert result["submission"]["private_score"] == private_score
+    assert replay.json()["submission"] == result["submission"]
+    assert result["latest"] == result["submission"]
+    assert result["best_private_score"] == private_score
+    assert dashboard["history"] == [result["submission"]]
     assert dashboard["latest"]["private_score"] == private_score
     assert dashboard["best_private_score"] == private_score
     assert client.get(path + "/dashboard", headers=auth(other["api_key"])).status_code == 404
@@ -114,6 +118,35 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     assert client.get("/v1/live-results").json() == {
         "best_public_scores": [result["best_public_score"]]
     }
+
+
+def test_dry_run_scores_only_public_without_using_cooldown(service):
+    client, _, _, _ = service
+    team = create_team(client)
+    headers = auth(team["api_key"]) | {"Idempotency-Key": "first-entry"}
+    path = "/v1/submissions?dry_run=true"
+    public_predictions = {key: value for key, value in SUBMISSION.items() if "public" in key}
+    dashboard = f"/v1/teams/{team['id']}/dashboard"
+
+    assert client.post(path, json=public_predictions).status_code == 401
+    assert client.post(path, json=public_predictions, headers=auth(ADMIN)).status_code == 403
+    assert client.post(path, json={}, headers=headers).status_code == 400
+    initial = client.get(dashboard, headers=headers).json()
+    preview = client.post(path, json=public_predictions, headers=headers)
+    assert preview.status_code == 200
+    assert client.post(path, json=SUBMISSION, headers=headers).json() == preview.json()
+    assert client.get(dashboard, headers=headers).json() == initial
+    assert client.get("/v1/live-results").json() == {"best_public_scores": []}
+
+    official = client.post("/v1/submissions", json=SUBMISSION, headers=headers)
+    assert official.status_code == 201
+    assert preview.json() == {"public_score": official.json()["submission"]["public_score"]}
+    after = client.get(dashboard, headers=headers).json()
+    assert client.post(path, json=public_predictions, headers=headers).json() == preview.json()
+    assert client.get(dashboard, headers=headers).json() == after
+    cooldown = post(client, team)
+    assert cooldown.status_code == 429
+    assert cooldown.headers["retry-after"] == "1800"
 
 
 @pytest.mark.parametrize(

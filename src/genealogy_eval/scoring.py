@@ -39,20 +39,29 @@ def cell_loss(
     )
 
 
-def grade(challenge: Challenge, predictions: Normalized) -> dict[Split, float]:
-    losses: dict[Split, list[float]] = {"public": [], "private": []}
+def grade_split(challenge: Challenge, predictions: Normalized, split: Split) -> float:
     thresholds = challenge.thresholds
-    for student_id, student in challenge.students.items():
-        loss = fmean(
+    default_variance = challenge.default_variance
+    losses = (
+        fmean(
             cell_loss(
                 predictions[student_id][capability][teacher],
                 challenge.truth[student_id][capability][teacher],
                 thresholds,
                 challenge.token_scale_m,
-                challenge.default_variance,
+                default_variance,
             )
             for capability in CAPABILITIES
             for teacher in student.teachers
         )
-        losses[student.split].append(loss)
-    return {split: 100 * (1 - fmean(values)) for split, values in losses.items()}
+        for student_id, student in challenge.students.items()
+        if student.split == split
+    )
+    return 100 * (1 - fmean(losses))
+
+
+def grade(challenge: Challenge, predictions: Normalized) -> dict[Split, float]:
+    return {
+        "public": grade_split(challenge, predictions, "public"),
+        "private": grade_split(challenge, predictions, "private"),
+    }

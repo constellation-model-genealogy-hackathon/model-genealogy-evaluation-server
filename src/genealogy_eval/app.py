@@ -222,7 +222,7 @@ def create_app(
         "/v1/submissions",
         status_code=201,
         responses={
-            200: {"description": "Idempotent replay"},
+            200: {"description": "Public dry-run score or idempotent replay"},
             403: {"description": "Organizer key or submissions closed"},
             429: {"description": "Team cooldown"},
         },
@@ -231,15 +231,19 @@ def create_app(
         request: Request,
         actor: Annotated[Principal, Depends(principal)],
         retry_key: RetryKey = None,
+        dry_run: bool = False,
     ) -> JSONResponse:
-        await run_in_threadpool(store.check_submission_window, actor, retry_key)
+        if not dry_run:
+            await run_in_threadpool(store.check_submission_window, actor, retry_key)
         submission = await read_body(request, Submission)
 
         def process() -> JSONResponse:
             try:
-                predictions = store.challenge.normalize(submission)
+                predictions = store.challenge.normalize(submission, public_only=dry_run)
             except ValueError as error:
                 raise OrganizerError(400, "invalid_submission", str(error)) from None
+            if dry_run:
+                return JSONResponse({"public_score": store.preview(actor, predictions)})
             inserted, result = store.submit(actor, predictions, retry_key)
             return JSONResponse(result, status_code=201 if inserted else 200)
 

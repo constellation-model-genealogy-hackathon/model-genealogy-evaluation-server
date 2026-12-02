@@ -7,7 +7,7 @@ Send a JSON object to `POST /v1/submissions` using
 The [synthetic sample](../examples/submission.synthetic.json) is a complete
 request body for the demo. Fetch `GET /v1/challenge` to load the current roster.
 
-The root object must contain exactly the student IDs in the manifest, including
+An official entry must contain exactly the student IDs in the manifest, including
 both splits. A student object can be empty. The four case-sensitive capability
 keys are `reasoning`, `math`, `IF`, and `agentic`. Each capability object
 maps any subset of that student's allowed teacher IDs to forecasts:
@@ -24,8 +24,8 @@ nonnegative, and probabilities must be between zero and one. A zero variance
 means an exact point forecast. Use `0` or `{"mean":0,"variance":0}`
 to explicitly forecast none.
 
-The maximum body size is 2 MiB. An accepted request returns `201` and includes
-the submission ID and public score, latest and best public scores, and the next
+The maximum body size is 2 MiB. An accepted entry returns `201` and includes
+the submission ID and both scores, latest and best scores, and the next
 eligible submission timestamp before the announced deadline. Only accepted
 requests start a cooldown. It is based on the stable team ID across restarts,
 workers sharing the database, and key rotations. The regular cooldown is 30
@@ -33,9 +33,14 @@ minutes and drops to five minutes for the final 30 minutes before a configured
 deadline. The challenge manifest supplies the announced deadline and transition. An attempt to submit a new entry during cooldown
 returns `429` with `Retry-After` in whole seconds before the server reads the entry.
 
+For practice, use `POST /v1/submissions?dry_run=true` with the team key. Include
+every public student. Private students can be omitted. The response is `200`
+with `{"public_score": ...}`. Dry runs can run during a cooldown and leave the
+dashboard, standings, and team cooldown unchanged.
+
 Use a fresh `Idempotency-Key` header per intended entry (1–128 visible ASCII
 characters). A replay with the same normalized predictions returns `200` and
-the original score and submission ID, even during cooldown. Reusing the key with
+the original scores and submission ID, even during cooldown. Reusing the key with
 different predictions returns `409`. For older amount entries whose original
 variance fields were unavailable, use the submission history to confirm acceptance.
 Invalid data receives `400`, invalid
