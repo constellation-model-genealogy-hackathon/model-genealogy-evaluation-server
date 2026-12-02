@@ -52,19 +52,17 @@ credentials receive `401`, and unauthorized operations receive `403`.
 | `PATCH /v1/teams/{id}` | Organizer or team rename with `{"name":"…"}` |
 | `POST /v1/teams/{id}/api-key/rotate` | Organizer or team replaces the shared key |
 | `DELETE /v1/teams/{id}` | Organizer archives a team, revokes its key, and retains history |
-| `GET /v1/teams/{id}/dashboard` | Team score summaries and history. Organizers also see aggregate private scores |
+| `GET /v1/teams/{id}/dashboard` | Public and aggregate private score summaries and history for the authorized team |
 | `GET /v1/teams/{id}/submissions/{submission_id}` | Per-submission scores and the public students' normalized predictions and references |
 | `GET /v1/live-results` | Anonymous sorted best public scores from active teams |
 | `GET /v1/admin/standings` | Organizer view ordered by best private score, with latest and best scores for each split. Pass `history=true` to include the private score history |
 
 Team keys authorize their own team only. Held-out labels and per-cell private
-results stay on the organizer side. Teams receive public scores immediately and
-organizers receive private aggregates. Releasing precise private scores after
-every attempt would let teams infer held-out answers by changing one cell at a
-time. The viewer compares public cells in the corresponding forecast's units.
+results stay on the organizer side. Teams and organizers can view aggregate
+private scores for authorized teams. The viewer compares public cells in the corresponding forecast's units.
 Probability reference cells show binary outcomes and provide the exact token
 count on hover. Amount reference cells show the actual amount. The team dashboard
-charts its own public practice scores. Organizers use the held-out scores for event judging and decide which entries
+charts its own aggregate private scores. Organizers use the held-out scores for event judging and decide which entries
 are eligible for awards.
 
 ## Organizer-only scoring rule

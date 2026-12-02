@@ -71,8 +71,8 @@ function Heatmap({ student, reference, scrollRef, syncWith }: {
     </figure>;
 }
 
-export function SubmissionExplorer({ request, teamId, id, close, organizer }:
-    { request: Api; teamId: string; id: string; close: () => void; organizer?: boolean }) {
+export function SubmissionExplorer({ request, teamId, id, close }:
+    { request: Api; teamId: string; id: string; close: () => void }) {
     const state = useResource<Detail>(request, `/v1/teams/${teamId}/submissions/${id}`);
     const [selected, select] = useState<string>();
     const predictionScroll = useRef<HTMLDivElement>(null);
@@ -81,7 +81,7 @@ export function SubmissionExplorer({ request, teamId, id, close, organizer }:
     return <section className="panel explorer" id="submission-detail" aria-label="Submission details">
         <div className="section-head">
             <div><h2>Submission details</h2>
-                {state.data && <p className="muted">{organizer ? "Private" : "Public"} score {score(organizer ? state.data.private_score : state.data.public_score)} / 100</p>}
+                {state.data && <p className="muted">Private score {score(state.data.private_score)} / 100</p>}
             </div>
             <button className="secondary" onClick={close}>Close details</button>
         </div>

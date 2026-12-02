@@ -409,10 +409,8 @@ class Store:
             )
             return {
                 "team": team_view(team),
-                "history": [
-                    score_view(row, include_private_score=principal.is_admin) for row in rows
-                ],
-                **self.summary(db, team_id, include_private_score=principal.is_admin),
+                "history": [score_view(row, include_private_score=True) for row in rows],
+                **self.summary(db, team_id, include_private_score=True),
             }
 
     def submission_detail(
@@ -442,7 +440,7 @@ class Store:
                     if student.split == "public"
                 }
             return {
-                **score_view(row, include_private_score=principal.is_admin),
+                **score_view(row, include_private_score=True),
                 "students": [
                     {
                         "id": student_id,

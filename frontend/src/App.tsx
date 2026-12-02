@@ -168,10 +168,8 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     const { team, latest, history } = data;
     const isAdmin = session.identity.role === "admin";
     const activeKey = isAdmin ? team.api_key : session.key;
-    const primary = isAdmin ? "private" : "public";
-    const scoreField = isAdmin ? "private_score" : "public_score";
-    const bestScore = isAdmin ? data.best_private_score : data.best_public_score;
-    const best = bestScore == null ? undefined : history.find((item) => item[scoreField] === bestScore);
+    const bestScore = data.best_private_score;
+    const best = bestScore == null ? undefined : history.find((item) => item.private_score === bestScore);
     return <>
         <div className="page-intro workspace-intro">
             <div><h1>{team.name}</h1><p>{team.archived_at ? "Archived team" : "Team dashboard"}</p></div>
@@ -180,15 +178,15 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
         <Notice error={resource.error} refresh={resource.refresh} />
         <div className="metrics">
             <section className="metric">
-                <h2>Latest {primary} score</h2>
-                {latest ? <button className="metric-value" onClick={() => inspect(latest)} aria-label={`Explore latest ${primary} score`}>
-                    {score(latest[scoreField])}
+                <h2>Latest private score</h2>
+                {latest ? <button className="metric-value" onClick={() => inspect(latest)} aria-label="Explore latest private score">
+                    {score(latest.private_score)}
                 </button> : <div className="metric-value">—</div>}
                 <small>{latest ? dateTime(latest.submitted_at) : "Awaiting first submission"}</small>
             </section>
             <section className="metric">
-                <h2>Best {primary} score</h2>
-                {best ? <button className="metric-value" onClick={() => inspect(best)} aria-label={`Explore best ${primary} score`}>
+                <h2>Best private score</h2>
+                {best ? <button className="metric-value" onClick={() => inspect(best)} aria-label="Explore best private score">
                     {score(bestScore)}
                 </button> : <div className="metric-value">—</div>}
                 <small>Out of 100 points</small>
@@ -200,10 +198,10 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
                 <small>One submission every 30 minutes</small>
             </section>
         </div>
-        {isAdmin && <p className="secondary-scores">
+        <p className="secondary-scores">
             Public scores <span>Latest <strong>{score(latest?.public_score)}</strong></span>
             <span>Best <strong>{score(data.best_public_score)}</strong></span>
-        </p>}
+        </p>
         <section className="panel">
             <div className="section-head">
                 <h2>Submission history</h2>
@@ -212,19 +210,19 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
             {history.length === 0 ? <p>No submissions yet.{!isAdmin && <> <Link href="/guide" visit={visit}>Read the submission guide</Link>.</>}</p> :
                 <div className="table-scroll">
                     <table className="data-table">
-                        <thead><tr><th scope="col">Submitted</th><th scope="col">{isAdmin ? "Private" : "Public"} score</th>
-                            {isAdmin && <th scope="col">Public score</th>}<th scope="col">Details</th></tr></thead>
+                        <thead><tr><th scope="col">Submitted</th><th scope="col">Private score</th>
+                            <th scope="col">Public score</th></tr></thead>
                         <tbody>{history.map((item) => <tr key={item.id}>
                             <td><time dateTime={item.submitted_at}>{dateTime(item.submitted_at)}</time></td>
-                            <td><button className="text-button" onClick={() => inspect(item)}>{score(item[scoreField])}</button></td>
-                            {isAdmin && <td>{score(item.public_score)}</td>}
-                            <td><button className="secondary" aria-pressed={selected === item.id} onClick={() => inspect(item)}>View predictions</button></td>
+                            <td><button className="text-button" aria-pressed={selected === item.id}
+                                onClick={() => inspect(item)}>{score(item.private_score)}</button></td>
+                            <td>{score(item.public_score)}</td>
                         </tr>)}</tbody>
                     </table>
                 </div>}
         </section>
         {selected && <SubmissionExplorer
-            key={selected} request={request} teamId={teamId} id={selected} organizer={isAdmin} close={() => select(undefined)}
+            key={selected} request={request} teamId={teamId} id={selected} close={() => select(undefined)}
         />}
         {!team.archived_at && <details className="panel team-settings">
             <summary>Team settings</summary>
@@ -275,13 +273,13 @@ function TeamScoreHistory({ request, teamId }: { request: Api; teamId: string })
     const series: ScoreSeries[] = resource.data ? [{
         id: teamId,
         name: resource.data.team.name,
-        best: resource.data.best_public_score ?? 0,
-        points: resource.data.history.map((item) => ({ submitted_at: item.submitted_at, score: item.public_score })),
+        best: resource.data.best_private_score ?? 0,
+        points: resource.data.history.map((item) => ({ submitted_at: item.submitted_at, score: item.private_score })),
     }] : [];
     return <>
-        <div className="page-intro"><h1>Score history</h1><p>Your public scores over time.</p></div>
+        <div className="page-intro"><h1>Score history</h1><p>Your private scores over time.</p></div>
         <section className="panel">
-            <div className="section-head"><h2>Public scores</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
+            <div className="section-head"><h2>Private scores</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
             <Notice error={resource.error} />
             {!resource.data && !resource.error && <p role="status">Loading score history…</p>}
             {resource.data && <ScoreHistory series={series} />}

@@ -154,7 +154,6 @@ export function ScoreHistory({ series, compare = false }: { series: ScoreSeries[
             </li>)}
         </ul>}
         {visible.length ? <>
-            <p className="chart-description">Each dot is a submission. The line connects scores that set a new best.</p>
             <canvas ref={canvas} className="score-chart" role="img"
                 aria-label={`Score over time, ${visible.length} submission${visible.length === 1 ? "" : "s"}, ${records.length} record high${records.length === 1 ? "" : "s"}`}
                 onPointerMove={(event) => {

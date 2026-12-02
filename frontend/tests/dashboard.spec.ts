@@ -35,9 +35,9 @@ test("live team dashboard renders both heatmap encodings, and shows public stude
     await expect(page.getByText("Awaiting first submission")).toBeVisible();
     await submit(request, team.api_key);
 
-    const latest = page.getByRole("button", { name: "Explore latest public score" });
-    await expect(latest).toHaveText("91.553", { timeout: 15_000 });
-    await expect(page.getByRole("button", { name: "Explore best public score" })).toHaveText("91.553");
+    const latest = page.getByRole("button", { name: "Explore latest private score" });
+    await expect(latest).toHaveText("75.878", { timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Explore best private score" })).toHaveText("75.878");
     await expect(page.locator(".cooldown")).toContainText(/\d\d:\d\d/);
     await latest.click();
     const students = page.getByRole("complementary", { name: "Public student models" });
@@ -156,12 +156,24 @@ test("organizers register and compare teams, team key rotation revokes the old k
     const updated = await request.get(`/v1/teams/${team.id}`, { headers: auth(adminKey) });
     await submit(request, (await updated.json()).api_key);
     await expect(page.getByRole("heading", { name: "Latest private score" })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const table = page.getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText(["Submitted", "Private score", "Public score"]);
+    const cells = table.getByRole("row").nth(1).getByRole("cell");
+    await expect(cells.nth(2)).toHaveText("91.553");
+    await expect(cells.nth(2).getByRole("button")).toHaveCount(0);
+    const privateScore = cells.nth(1).getByRole("button");
+    await privateScore.click();
+    await expect(privateScore).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("heading", { name: "Submission details" })).toBeVisible();
     await page.getByRole("link", { name: "Compare teams" }).click();
+    await expect(page.getByText("Each dot is a submission.", { exact: false })).toHaveCount(0);
     await expect(page.getByRole("columnheader", { name: "Best private" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "Lineage group" })).toContainText("91.553");
     await expect(participant.getByRole("link", { name: "Results", exact: true })).toHaveCount(0);
     await participant.getByRole("link", { name: "Score history" }).click();
     await expect(participant.getByRole("heading", { name: "Score history" })).toBeVisible();
+    await expect(participant.getByRole("heading", { name: "Private scores", exact: true })).toBeVisible();
     await expect(participant.getByRole("img", { name: /Score over time, 1 submission, 1 record high/ })).toBeVisible();
     await expect(participant.getByRole("table")).toHaveCount(0);
     await expect(participant.getByText("Lineage group")).toHaveCount(0);

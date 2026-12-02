@@ -69,8 +69,11 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     assert set(result["latest"]) == {"id", "public_score", "submitted_at"}
     path = f"/v1/teams/{team['id']}"
     dashboard = client.get(path + "/dashboard", headers=auth(team["api_key"])).json()
-    assert dashboard["history"] == [result["submission"]]
-    assert "best_private_score" not in dashboard
+    private_score = pytest.approx(75.877545)
+    assert dashboard["history"] == [result["submission"] | {"private_score": private_score}]
+    assert dashboard["latest"]["private_score"] == private_score
+    assert dashboard["best_private_score"] == private_score
+    assert client.get(path + "/dashboard", headers=auth(other["api_key"])).status_code == 404
 
     detail_url = path + "/submissions/" + result["submission"]["id"]
     assert client.get(detail_url).status_code == 401
@@ -83,7 +86,7 @@ def test_mixed_submission_public_projection_and_role_boundaries(service):
     )
     detail = client.get(detail_url, headers=auth(team["api_key"])).json()
     assert [item["id"] for item in detail["students"]] == ["demo-public-a", "demo-public-b"]
-    assert "private_score" not in detail
+    assert detail["private_score"] == private_score
     first = detail["students"][0]
     assert first["predictions"]["reasoning"]["demo-teacher-a"] == {"mean": 10, "variance": 4}
     assert first["predictions"]["math"]["demo-teacher-b"] == {"mean": 6}

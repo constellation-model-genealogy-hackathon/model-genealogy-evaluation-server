@@ -16,7 +16,7 @@ export interface Score {
     id: string;
     submitted_at: string;
     public_score: number;
-    private_score?: number;
+    private_score: number;
 }
 
 export interface Dashboard {
@@ -24,7 +24,7 @@ export interface Dashboard {
     latest: Score | null;
     history: Score[];
     best_public_score: number | null;
-    best_private_score?: number | null;
+    best_private_score: number | null;
     next_submission_at: string | null;
     server_time: string;
 }
