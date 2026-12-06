@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample hackathon node usage every 30 seconds
+
+[Timer]
+OnActiveSec=2s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

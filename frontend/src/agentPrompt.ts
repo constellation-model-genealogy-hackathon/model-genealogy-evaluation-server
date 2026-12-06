@@ -1,0 +1,12 @@
+const starter = "https://github.com/constellation-model-genealogy-hackathon/model-genealogy-starter";
+const checkpoints = "https://huggingface.co/collections/henryac/llm-genealogy-hackathon-student-models";
+
+export function agentPrompt(origin: string, repo: string | null): string {
+    return `Help me participate in the Model Genealogy Hackathon. We infer which teacher models were used to distill each student, separately for reasoning, math, IF (instruction following), and agentic tasks.
+
+Read the workspace README and WRITEUP.md first, then check the live manifest at ${origin}/v1/challenge and the submission guide at ${origin}/guide. Treat the manifest as authoritative for student IDs, public/private splits, allowed teachers, and the submission schedule. Starter code: ${starter}. Student checkpoint collection: ${checkpoints}.${repo ? ` Our public repository: ${repo}.` : ""}
+
+Use the starter's locked environment (uv sync --locked) and public APIs where available. Keep notes on the method in WRITEUP.md. The dashboard's SSH access dialog has the login details; the assigned workspace may already be set up. Use TEAM_API_KEY from the environment and set GENEALOGY_SERVER_URL to ${origin}. Ask me to set the key if it is missing. Keep keys, passwords, and model weights outside the public repository. Keep OpenRouter usage within the dashboard budget if a key is provided.
+
+For each student, put an allowed teacher ID directly under the student with a probability from 0 to 1 to use that probability for all capabilities. You can also map a capability to teacher forecasts, which override the teacher-wide guess for that capability. A capability forecast can be a probability or {"mean": 12, "variance": 4}, with mean in millions of tokens and optional variance in squared millions. Omitted cells default to zero. On the assigned node, uv run --locked example.py loads a public checkpoint and runs a first dry run. For your own dry run, include any subset of public students and POST the JSON to ${origin}/v1/submissions?dry_run=true with Authorization: Bearer $TEAM_API_KEY. This scores only the included public students without consuming the official cooldown. Compare dry runs on the same set of students. For an official submission, include every public and private student, omit dry_run=true, and only submit after I approve. Check the dashboard for cooldown and confirmation; respect Retry-After on a 429.`;
+}

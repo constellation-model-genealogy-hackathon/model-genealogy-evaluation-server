@@ -9,6 +9,7 @@ export interface Team {
     id: string;
     name: string;
     api_key: string | null;
+    github_repo_url: string | null;
     archived_at: string | null;
 }
 
@@ -23,16 +24,34 @@ export interface PublicSchedule {
     submission_deadline?: string;
     reduced_cooldown_from?: string;
     reduced_cooldown_seconds?: number;
+    last_minute_cooldown_from?: string;
+    last_minute_cooldown_seconds?: number;
+}
+
+export interface NodeMemory { used_bytes: number; total_bytes: number }
+
+export interface TeamNode {
+    name: string;
+    status: "waiting" | "online" | "stale";
+    last_seen_at: string | null;
+    metrics: {
+        cpu_percent: number | null;
+        memory: NodeMemory;
+        storage: (NodeMemory & { label: string; available_bytes: number })[];
+        gpus: { index: number; name: string; utilization_percent: number | null; memory: NodeMemory | null; temperature_c: number | null }[] | null;
+    } | null;
 }
 
 export interface Dashboard extends PublicSchedule {
-    team: Team;
+    team: Team & { openrouter_api_key?: string | null };
+    cooldown_seconds: number;
     latest: Score | null;
     history: Score[];
     best_public_score: number | null;
     best_private_score: number | null;
     next_submission_at: string | null;
     server_time: string;
+    node: TeamNode | null;
 }
 
 export const capabilities = ["reasoning", "math", "IF", "agentic"] as const;
@@ -41,6 +60,7 @@ export type Capability = (typeof capabilities)[number];
 export type Cell = number | { mean: number; variance?: number };
 export interface StudentDetail {
     id: string;
+    split?: "public" | "private";
     teachers: string[];
     predictions: Record<Capability, Record<string, Cell>>;
     reference: Record<Capability, Record<string, number>>;

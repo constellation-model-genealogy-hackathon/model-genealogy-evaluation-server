@@ -1,19 +1,47 @@
-import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     type Api, type Dashboard, type Identity, type Manifest, type Score, type Standing, type Team,
-    api, dateTime, publicApi, score, useResource,
+    api, ApiError, dateTime, publicApi, score, useResource,
 } from "./api";
 import { SubmissionExplorer } from "./Heatmaps";
 import { LineageExample } from "./LineageExample";
+import { NodeUsage } from "./NodeUsage";
+import { CopyButton } from "./CopyButton";
+import { agentPrompt } from "./agentPrompt";
+import { OpenRouterUsage } from "./OpenRouterUsage";
 import { ScoreHistory, type ScoreSeries } from "./ScoreHistory";
+import { AnnouncementDialog } from "./AnnouncementDialog";
 
 type Session = { key: string; identity: Identity; id: number };
-type Visit = (href: string) => void;
+type Visit = (href: string, scroll?: boolean) => void;
+type Announcement = { id: string; message: string };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "Request failed.";
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const teamPath = (id: string) => `/v1/teams/${id}`;
 const teamHref = (id: string) => `/dashboard?team=${id}`;
+const organizerStorageKey = "genealogy-organizer-key";
+const Judging = lazy(() => import("./Judging").then((module) => ({ default: module.Judging })));
+const announcementPath = "/v1/announcement";
+const dismissedAnnouncementKey = "genealogy-dismissed-announcement";
+const announcementExample = "Thanks for taking part in the hackathon.";
+
+function savedOrganizerKey(): string | null {
+    try {
+        return sessionStorage.getItem(organizerStorageKey);
+    } catch {
+        return null;
+    }
+}
+
+function rememberOrganizer(key: string | null) {
+    try {
+        if (key) sessionStorage.setItem(organizerStorageKey, key);
+        else sessionStorage.removeItem(organizerStorageKey);
+    } catch {
+        // The dashboard still works in memory if browser storage is blocked.
+    }
+}
 
 function Link({ href, visit, children, current }: {
     href: string; visit: Visit; children: ReactNode; current?: boolean;
@@ -57,29 +85,15 @@ function Login({ signIn, busy, error, organizer }: {
     </>;
 }
 
-function CopyButton({ value, children }: { value: string; children: ReactNode }) {
-    const [status, setStatus] = useState("");
-    async function copy() {
-        try {
-            await navigator.clipboard.writeText(value);
-            setStatus("Copied");
-        } catch {
-            setStatus("Select and copy");
-        }
-    }
-    return <div className="copy">
-        <button className="secondary" onClick={() => void copy()}>{children}</button>
-        {status && <small role="status">{status}</small>}
-        {status === "Select and copy" && <input aria-label="Copy value" readOnly value={value} onFocus={(event) => event.target.select()} />}
-    </div>;
-}
-
-function TeamKey({ keyValue }: { keyValue: string }) {
+function TeamKey({ keyValue, openRouterKey, repo }: { keyValue: string; openRouterKey?: string | null; repo: string | null }) {
     const link = new URL("/dashboard", window.location.origin);
     link.hash = new URLSearchParams({ key: keyValue }).toString();
     return <div className="actions">
         <CopyButton value={keyValue}>Copy API key</CopyButton>
+        {openRouterKey ? <CopyButton value={openRouterKey}>Copy OpenRouter key</CopyButton> :
+            <button className="secondary" disabled>Copy OpenRouter key</button>}
         <CopyButton value={link.href}>Copy dashboard link</CopyButton>
+        <CopyButton value={agentPrompt(location.origin, repo)}>Copy agent prompt</CopyButton>
     </div>;
 }
 
@@ -101,14 +115,54 @@ function useAction() {
     return { ...action, run };
 }
 
-function Admin({ request, visit }: { request: Api; visit: Visit }) {
+function AnnouncementEditor({ request, active, preview, refresh }: {
+    request: Api; active?: Announcement | null; preview: (message: string) => void; refresh: () => void;
+}) {
+    const [draft, setDraft] = useState("");
+    const message = draft.trim();
+    const action = useAction();
+
+    return <section className="panel announcement-editor" aria-labelledby="announcement-editor-title">
+        <h2 id="announcement-editor-title">Announcements</h2>
+        {active ? <div className="announcement-active">
+            <strong>Live announcement</strong>
+            <p className="announcement-message">{active.message}</p>
+        </div> : active === null && <p className="muted">No announcement is live.</p>}
+        <label>Announcement message
+            <textarea rows={3} maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        </label>
+        <div className="actions">
+            <button className="secondary" aria-haspopup="dialog" onClick={() => preview(message || announcementExample)}>Preview</button>
+            <button disabled={action.busy || !message} onClick={() => void action.run(async () => {
+                await request(announcementPath, { method: "POST", body: JSON.stringify({ message }) });
+                refresh();
+                return "Announcement published.";
+            })}>Publish to site</button>
+            {active && <button className="secondary" disabled={action.busy} onClick={() => void action.run(async () => {
+                await request(announcementPath, { method: "DELETE" });
+                refresh();
+                return "Announcement removed.";
+            })}>Remove announcement</button>}
+        </div>
+        <Notice error={action.error} />
+        {action.message && <p role="status">{action.message}</p>}
+    </section>;
+}
+
+function Admin({ request, visit, activeAnnouncement, previewAnnouncement, refreshAnnouncement }: {
+    request: Api; visit: Visit; activeAnnouncement?: Announcement | null;
+    previewAnnouncement: (message: string) => void; refreshAnnouncement: () => void;
+}) {
     const resource = useResource<{ items: Team[] }>(request, "/v1/teams", 30_000);
     const [name, setName] = useState("");
+    const [openRouterKey, setOpenRouterKey] = useState("");
     const action = useAction();
     function create(event: FormEvent) {
         event.preventDefault();
         void action.run(async () => {
-            const team = await request<Team>("/v1/teams", { method: "POST", body: JSON.stringify({ name }) });
+            const team = await request<Team>("/v1/teams", {
+                method: "POST", body: JSON.stringify({ name, openrouter_api_key: openRouterKey.trim() }),
+            });
             visit(teamHref(team.id));
             return "Team created.";
         });
@@ -118,10 +172,14 @@ function Admin({ request, visit }: { request: Api; visit: Visit }) {
         <section className="panel">
             <form className="row-form" onSubmit={create}>
                 <label>Team name<input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} /></label>
-                <button disabled={action.busy || !name.trim()}>Create team</button>
+                <label>OpenRouter API key<input type="password" required autoComplete="off" spellCheck={false}
+                    value={openRouterKey} onChange={(event) => setOpenRouterKey(event.target.value)} /></label>
+                <button disabled={action.busy || !name.trim() || !openRouterKey.trim()}>Create team</button>
             </form>
             <Notice error={action.error} />
         </section>
+        <AnnouncementEditor request={request} active={activeAnnouncement}
+            preview={previewAnnouncement} refresh={refreshAnnouncement} />
         <section className="panel">
             <div className="section-head"><h2>Team roster</h2><button className="secondary" onClick={resource.refresh}>Refresh</button></div>
             <Notice error={resource.error} />
@@ -130,7 +188,10 @@ function Admin({ request, visit }: { request: Api; visit: Visit }) {
             {resource.data?.items.map((team) => <div className="roster-row" key={team.id}>
                 <strong>{team.name}</strong>
                 <span className="muted">{team.archived_at ? "Archived" : "Active"}</span>
-                <Link href={teamHref(team.id)} visit={visit}>Open dashboard</Link>
+                <div className="actions">
+                    {team.github_repo_url && <a href={team.github_repo_url} target="_blank" rel="noopener noreferrer">GitHub repo</a>}
+                    <Link href={teamHref(team.id)} visit={visit}>Open dashboard</Link>
+                </div>
             </div>)}
         </section>
     </>;
@@ -150,19 +211,25 @@ function SubmissionTiming({ data, received }: { data: Dashboard; received: numbe
     const serverNow = Date.parse(data.server_time) + Math.max(0, now - received);
     const deadline = data.submission_deadline;
     const reduced = data.reduced_cooldown_from;
+    const lastMinute = data.last_minute_cooldown_from;
     const closed = !!data.team.archived_at || (!!deadline && serverNow >= Date.parse(deadline));
-    const minutes = reduced && serverNow >= Date.parse(reduced) ? (data.reduced_cooldown_seconds ?? 300) / 60 : 30;
+    let cooldown = reduced && serverNow >= Date.parse(reduced)
+        ? data.reduced_cooldown_seconds ?? data.cooldown_seconds : data.cooldown_seconds;
+    if (lastMinute && serverNow >= Date.parse(lastMinute)) {
+        cooldown = data.last_minute_cooldown_seconds ?? cooldown;
+    }
+    const interval = cooldown < 60 ? `${cooldown} seconds` : `${cooldown / 60} minutes`;
     const remaining = data.next_submission_at
         ? Math.max(0, Math.ceil((Date.parse(data.next_submission_at) - serverNow) / 1000)) : 0;
     const noTimeLeft = !data.next_submission_at && !!deadline && !!data.latest
-        && Date.parse(data.latest.submitted_at) + minutes * 60_000 >= Date.parse(deadline);
+        && Date.parse(data.latest.submitted_at) + cooldown * 1000 >= Date.parse(deadline);
     const display = closed ? "Closed" : noTimeLeft ? "Cooling down" : remaining
         ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}` : "Ready";
     return <>
         <div className="metric-value">{display}</div>
         <small>{deadline ? <>Deadline <time dateTime={deadline}>{deadlineFormat.format(Date.parse(deadline))}</time>
-            {!closed && <><br />One submission every {minutes} minutes</>}</>
-            : "One submission every 30 minutes"}</small>
+            {!closed && <><br />One submission every {interval}</>}</>
+            : `One submission every ${interval}`}</small>
     </>;
 }
 
@@ -173,6 +240,7 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     const data = resource.data;
     const [selected, select] = useState<string>();
     const [name, setName] = useState<string>();
+    const [openRouterKey, setOpenRouterKey] = useState("");
     const action = useAction();
     function inspect(item: Score) {
         select(item.id);
@@ -189,8 +257,10 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
     const best = bestScore == null ? undefined : history.find((item) => item.private_score === bestScore);
     return <>
         <div className="page-intro workspace-intro">
-            <div><h1>{team.name}</h1><p>{team.archived_at ? "Archived team" : "Team dashboard"}</p></div>
-            {activeKey && <TeamKey key={activeKey} keyValue={activeKey} />}
+            <div><h1>{team.name}</h1>{team.archived_at && <p>Archived team</p>}
+                {team.github_repo_url && <a href={team.github_repo_url} target="_blank" rel="noopener noreferrer">GitHub repo</a>}
+            </div>
+            {activeKey && <TeamKey key={activeKey} keyValue={activeKey} openRouterKey={team.openrouter_api_key} repo={team.github_repo_url} />}
         </div>
         <Notice error={resource.error} refresh={resource.refresh} />
         <div className="metrics">
@@ -217,6 +287,8 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
             Public scores <span>Latest <strong>{score(latest?.public_score)}</strong></span>
             <span>Best <strong>{score(data.best_public_score)}</strong></span>
         </p>
+        {!team.archived_at && <OpenRouterUsage request={request} teamId={teamId} />}
+        {!team.archived_at && <NodeUsage node={data.node} request={request} teamId={teamId} />}
         <section className="panel">
             <div className="section-head">
                 <h2>Submission history</h2>
@@ -253,6 +325,21 @@ function Workspace({ request, teamId, session, replaceKey, suspendRevocation, vi
                 <label>Team name<input required maxLength={100} value={name ?? team.name} onChange={(event) => setName(event.target.value)} /></label>
                 <button disabled={action.busy || !(name ?? team.name).trim()}>Save name</button>
             </form>
+            {isAdmin && <form className="row-form" onSubmit={(event) => {
+                event.preventDefault();
+                void action.run(async () => {
+                    await request(`${teamPath(teamId)}/openrouter-key`, {
+                        method: "PUT", body: JSON.stringify({ openrouter_api_key: openRouterKey.trim() }),
+                    });
+                    setOpenRouterKey("");
+                    resource.refresh();
+                    return "OpenRouter key saved.";
+                });
+            }}>
+                <label>OpenRouter API key<input type="password" required autoComplete="off" spellCheck={false}
+                    value={openRouterKey} onChange={(event) => setOpenRouterKey(event.target.value)} /></label>
+                <button disabled={action.busy || !openRouterKey.trim()}>Save OpenRouter key</button>
+            </form>}
             <div className="actions">
                 <button className="secondary" disabled={action.busy} onClick={() => {
                     if (!window.confirm("Rotate the shared key? The current key will stop working immediately.")) return;
@@ -348,20 +435,25 @@ function Guide() {
         <section className="panel guide">
             <h2>Submission request</h2>
             <pre>{`curl --fail-with-body -X POST "${location.origin}/v1/submissions" \\\n  -H "Authorization: Bearer $TEAM_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  --data-binary @submission.json`}</pre>
-            <p>Include every student ID from the <a href="/v1/challenge">challenge manifest</a>, including the private set.
+            <p>For an official entry, include every student ID from the <a href="/v1/challenge">challenge manifest</a>, including the private set.
                 Each student maps capabilities (<code>reasoning</code>, <code>math</code>, <code>IF</code>, <code>agentic</code>) to teacher predictions.</p>
             <pre>{`{
   "student-id": {
+    "teacher-c": 1.0,
     "reasoning": {
       "teacher-a": 0.9,
       "teacher-b": {"mean": 12, "variance": 4}
     }
   }
 }`}</pre>
-            <p>Use a probability from 0 to 1 or an object with a mean in millions of tokens and optional variance in millions squared.
-                Capabilities and teachers may be omitted. Use only the teacher IDs allowed for that student.</p>
-            <p>Add <code>?dry_run=true</code> to get an overall public score and a score for each public student without using a submission slot.
-                Include every public student. Official entries return both overall scores.</p>
+            <p>Put a teacher ID directly under the student to use the same probability for all four capabilities.
+                A capability-specific forecast overrides that default. Use a number from 0 to 1 for a teacher-wide
+                guess. Token estimates go under a capability and use a mean in millions of tokens and optional variance in millions squared.</p>
+            <p>Use only the teacher IDs allowed for that student. Omitted cells default to zero.
+                An all-zero submission scores 50 on each challenge split.</p>
+            <p>Add <code>?dry_run=true</code> and include at least one public student. The preview scores the public students
+                you included without using a submission slot. Compare previews using the same students.
+                Official entries return both overall scores.</p>
             <Notice error={manifest.error} refresh={manifest.refresh} />
             {manifest.data && <p>
                 Each accepted entry starts a {manifest.data.cooldown_seconds / 60}-minute cooldown.
@@ -369,6 +461,11 @@ function Guide() {
                     <> The cooldown drops to {manifest.data.reduced_cooldown_seconds / 60} minutes at{" "}
                         <time dateTime={manifest.data.reduced_cooldown_from}>
                             {deadlineFormat.format(Date.parse(manifest.data.reduced_cooldown_from))}
+                        </time>.</>}
+                {manifest.data.last_minute_cooldown_from && manifest.data.last_minute_cooldown_seconds &&
+                    <> The cooldown drops to {manifest.data.last_minute_cooldown_seconds} seconds at{" "}
+                        <time dateTime={manifest.data.last_minute_cooldown_from}>
+                            {deadlineFormat.format(Date.parse(manifest.data.last_minute_cooldown_from))}
                         </time>.</>}
                 {manifest.data.submission_deadline && <> Submit by{" "}
                     <time dateTime={manifest.data.submission_deadline}>
@@ -396,31 +493,71 @@ export function App() {
     const rotatingSession = useRef<number | null>(null);
     const pending = useRef<AbortController | null>(null);
     const [invite] = useState(consumeInvite);
+    const [playingAnnouncement, setPlayingAnnouncement] = useState<{ id?: string; message: string } | null>(null);
+    const [seenAnnouncement, setSeenAnnouncement] = useState(() => {
+        try {
+            return localStorage.getItem(dismissedAnnouncementKey);
+        } catch {
+            return null;
+        }
+    });
+    const announcements = useResource<{ announcement: Announcement | null }>(publicApi, announcementPath, 10_000);
+    const activeAnnouncement = announcements.data?.announcement;
 
-    function signIn(key: string) {
+    useEffect(() => {
+        if (!playingAnnouncement && activeAnnouncement && activeAnnouncement.id !== seenAnnouncement) {
+            setPlayingAnnouncement(activeAnnouncement);
+        }
+    }, [playingAnnouncement, activeAnnouncement, seenAnnouncement]);
+
+    const finishAnnouncement = useCallback(() => {
+        const id = playingAnnouncement?.id;
+        if (id) {
+            setSeenAnnouncement(id);
+            try {
+                localStorage.setItem(dismissedAnnouncementKey, id);
+            } catch {
+                // The announcement has still been seen in this tab.
+            }
+        }
+        setPlayingAnnouncement(null);
+    }, [playingAnnouncement]);
+
+    function clearAnnouncementPreview() {
+        setPlayingAnnouncement((current) => current?.id ? current : null);
+    }
+
+    function signIn(key: string, restoring = false) {
+        clearAnnouncementPreview();
         pending.current?.abort();
         const controller = new AbortController();
         pending.current = controller;
         const id = ++sequence.current;
+        if (!restoring) rememberOrganizer(null);
         setSession(null);
         setLogin({ busy: true });
         void api(key)<Identity>("/v1/me", { signal: controller.signal }).then((identity) => {
             if (controller.signal.aborted) return;
+            rememberOrganizer(identity.role === "admin" ? key : null);
             setSession({ key, identity, id });
             setLogin({});
         }).catch((error: unknown) => {
-            if (!controller.signal.aborted) setLogin({ error: errorMessage(error) });
+            if (controller.signal.aborted) return;
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) rememberOrganizer(null);
+            setLogin({ error: errorMessage(error) });
         });
     }
 
     useEffect(() => {
         const pop = () => {
+            clearAnnouncementPreview();
             setUrl(new URL(location.href));
             const incoming = consumeInvite();
             if (incoming) signIn(incoming);
         };
         window.addEventListener("popstate", pop);
-        if (invite) signIn(invite);
+        const key = invite || savedOrganizerKey();
+        if (key) signIn(key, !invite);
         return () => {
             pending.current?.abort();
             window.removeEventListener("popstate", pop);
@@ -430,19 +567,22 @@ export function App() {
     const request = useMemo(() => session ? api(session.key, () => {
         if (sequence.current !== session.id || rotatingSession.current === session.id) return;
         ++sequence.current;
+        clearAnnouncementPreview();
+        rememberOrganizer(null);
         setSession(null);
         setLogin({ error: "This key is no longer active. Sign in with a current key." });
     }) : publicApi, [session]);
 
-    function visit(href: string) {
+    function visit(href: string, scroll = true) {
         if (session && sequence.current !== session.id) return;
-        navigate(href);
+        navigate(href, scroll);
     }
 
-    function navigate(href: string) {
+    function navigate(href: string, scroll = true) {
+        clearAnnouncementPreview();
         history.pushState(null, "", href);
         setUrl(new URL(location.href));
-        window.scrollTo(0, 0);
+        if (scroll) window.scrollTo(0, 0);
     }
 
     const pathname = url.pathname === "/" ? "/dashboard" : url.pathname;
@@ -450,7 +590,7 @@ export function App() {
     const requestedTeam = url.searchParams.get("team");
     const teamId = session?.identity.team_id ?? (requestedTeam && uuid.test(requestedTeam) ? requestedTeam : null);
     const routes = [
-        ...(admin ? [["/admin", "Teams"], ["/compare", "Compare teams"]] : []),
+        ...(admin ? [["/admin", "Teams"], ["/compare", "Compare teams"], ["/judging", "Judging"]] : []),
         ...(!admin || teamId ? [[admin && teamId ? teamHref(teamId) : "/dashboard", "Dashboard"]] : []),
         ["/results", admin ? "Results" : "Score history"],
         ...(!admin ? [["/guide", "API guide"]] : []),
@@ -458,9 +598,14 @@ export function App() {
     const publicPage = pathname === "/guide";
     let view: ReactNode;
     if (pathname === "/guide") view = <Guide />;
-    else if (!session) view = <Login signIn={signIn} busy={!!login.busy} error={login.error} organizer={pathname === "/admin" || pathname === "/compare"} />;
+    else if (!session) view = <Login signIn={signIn} busy={!!login.busy} error={login.error} organizer={["/admin", "/compare", "/judging"].includes(pathname)} />;
     else if (admin && (pathname === "/admin" || (pathname === "/dashboard" && !teamId))) {
-        view = <Admin request={request} visit={visit} />;
+        view = <Admin request={request} visit={visit} activeAnnouncement={activeAnnouncement}
+            previewAnnouncement={(message) => setPlayingAnnouncement({ message })} refreshAnnouncement={announcements.refresh} />;
+    } else if (admin && pathname === "/judging") {
+        view = <Suspense fallback={<p role="status">Loading judging…</p>}>
+            <Judging key={session.id} request={request} url={url} visit={visit} />
+        </Suspense>;
     } else if (admin && (pathname === "/compare" || pathname === "/results")) {
         view = <OrganizerResults key={`${session.id}:${pathname}`} request={request} compare={pathname === "/compare"} visit={visit} />;
     } else if (pathname === "/results" && teamId) {
@@ -495,6 +640,7 @@ export function App() {
                     <button className="text-button" onClick={() => {
                         pending.current?.abort();
                         ++sequence.current;
+                        rememberOrganizer(null);
                         setSession(null);
                         setLogin({});
                         navigate("/dashboard");
@@ -503,5 +649,6 @@ export function App() {
             </div>
         </header>}
         <main id="main" className="wrap" tabIndex={-1}>{view}</main>
+        {playingAnnouncement && <AnnouncementDialog message={playingAnnouncement.message} finish={finishAnnouncement} />}
     </>;
 }

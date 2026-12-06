@@ -61,30 +61,36 @@ The challenge JSON uses the example's shape.
   Divide token counts by 1,000,000 when producing this file. Use realized counts
   from the final artifact accounting, including the intended definition of
   repeated training exposure.
+- `families` maps every student ID to a model family. The scorer weights the
+  families present in a split equally. When the map is omitted, the scorer
+  weights students equally. The family map stays in the organizer file.
 
 Keep the challenge JSON, the database and its backups, and credentials outside
 Git. Configure `GENEALOGY_CHALLENGE` and `GENEALOGY_DATABASE` with absolute
 paths. The database directory and files should have modes `0700` and `0600`,
 respectively. New directories and files are created with those permissions.
-The database is bound to the challenge manifest, answers, and scoring version
-at initialization. Start with a separate database when changing the challenge
-or testing another version. Use SQLite's backup API for a consistent backup of
-an active database in WAL mode.
+The database is bound to the challenge manifest, answers, and scoring version.
+When upgrading from an earlier supported scoring version, the evaluator
+regrades the stored predictions in one transaction and keeps teams,
+submission IDs, and timestamps. Start with a separate database for changes to
+the challenge data. Use SQLite's backup API for a consistent backup of an active
+database in WAL mode.
 
 Set `GENEALOGY_PUBLIC_CUTOFF` to an ISO 8601 timestamp with an explicit
 offset on every worker to schedule the announced deadline. For the December 5
-event, use `2026-12-05T18:30:00-08:00`. The last 30 minutes use a five-minute
-cooldown. The server accepts new entries for ten additional minutes without a
-team cooldown and closes admission at the end of that interval. Keep this
-additional window organizer-only. An unset cutoff leaves the ordinary demo
-admission schedule in effect.
+event, use `2026-12-05T18:30:00-08:00`. The cooldown drops to five minutes ten
+minutes before the deadline and to two seconds one minute before it. The server
+accepts new entries for one additional minute at the two-second cadence, then
+closes admission. Keep this additional window organizer-only. An unset cutoff
+leaves the ordinary demo admission schedule in effect.
 
 The production build is served from the same origin as the API. Use an HTTPS
 reverse proxy and pass the administrator key through your deployment secret
-store. For local development, the shell and API use the same loopback port.
-The browser keeps the signed-in key in memory. Invite links pass it in a URL
-fragment, consumed on opening the page. Reloading the page requires signing in
-again or reopening the invite link.
+store. Install Git on the evaluator host to load team write-ups in the judging
+dashboard. For local development, the shell and API use the same loopback port.
+Organizer sign-in survives a reload in the same browser tab and clears on
+sign-out or key revocation. Team invite links pass the team key in a URL
+fragment, which the dashboard consumes on opening the page.
 
 [Submission API and scoring](docs/submissions.md) · [Synthetic manifest](examples/challenge.synthetic.json)
 

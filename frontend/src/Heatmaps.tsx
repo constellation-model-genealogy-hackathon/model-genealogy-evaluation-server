@@ -71,16 +71,18 @@ function Heatmap({ student, reference, scrollRef, syncWith }: {
     </figure>;
 }
 
-export function SubmissionExplorer({ request, teamId, id, close }:
-    { request: Api; teamId: string; id: string; close: () => void }) {
-    const state = useResource<Detail>(request, `/v1/teams/${teamId}/submissions/${id}`);
+export function SubmissionExplorer({ request, teamId, id, close, organizer = false, title = "Submission details" }:
+    { request: Api; teamId: string; id: string; close: () => void; organizer?: boolean; title?: string }) {
+    const path = organizer ? `/v1/admin/judging/${teamId}` : `/v1/teams/${teamId}`;
+    const state = useResource<Detail>(request, `${path}/submissions/${id}`);
     const [selected, select] = useState<string>();
     const predictionScroll = useRef<HTMLDivElement>(null);
     const referenceScroll = useRef<HTMLDivElement>(null);
-    const student = state.data?.students.find(({ id }) => id === selected) ?? state.data?.students[0];
+    const students = state.data?.students ?? [];
+    const student = students.find(({ id }) => id === selected) ?? students[0];
     return <section className="panel explorer" id="submission-detail" aria-label="Submission details">
         <div className="section-head">
-            <div><h2>Submission details</h2>
+            <div><h2>{title}</h2>
                 {state.data && <p className="muted">Private score {score(state.data.private_score)} / 100</p>}
             </div>
             <button className="secondary" onClick={close}>Close details</button>
@@ -89,7 +91,17 @@ export function SubmissionExplorer({ request, teamId, id, close }:
         {!state.data && !state.error && <p role="status">Loading submission…</p>}
         {student && state.data && <>
             <div className="explorer-body">
-                <aside aria-label="Public student models">
+                {organizer ? <label>Checkpoint
+                    <select value={student.id} onChange={(event) => select(event.target.value)}>
+                        {(["public", "private"] as const).map((split) =>
+                            <optgroup key={split} label={split === "public" ? "Public students" : "Private students"}>
+                                {students.filter((model) => model.split === split).map((model) =>
+                                    <option key={model.id} value={model.id}>{model.id}</option>,
+                                )}
+                            </optgroup>,
+                        )}
+                    </select>
+                </label> : <aside aria-label="Public student models">
                     <h3>Public students <span>{state.data.students.length}</span></h3>
                     <ul className="student-list">
                         {state.data.students.map((model) => <li key={model.id}>
@@ -98,7 +110,7 @@ export function SubmissionExplorer({ request, teamId, id, close }:
                             </button>
                         </li>)}
                     </ul>
-                </aside>
+                </aside>}
                 <div className="matrices">
                     <h3>{student.id}</h3>
                     <div className="heatmaps">

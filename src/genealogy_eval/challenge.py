@@ -15,9 +15,26 @@ type Nonnegative = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False
 type Probability = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
 
 CAPABILITIES: tuple[Capability, ...] = ("reasoning", "math", "IF", "agentic")
-COOLDOWN_SECONDS = 30 * 60
-SCORING_VERSION = "conditional-brier-v1"
-PRESENCE_WEIGHT = 0.7
+COOLDOWN_SECONDS = 10 * 60
+SCORING_VERSION = "family-balanced-brier-v4"
+LEGACY_SCORING = {
+    "conditional-brier-v1": {"presence_weight": 0.7},
+    "teacher-capability-brier-v2": {
+        "presence_weight": 0.7,
+        "teacher_presence_share": 0.5,
+        "zero_guess_score": 50.0,
+    },
+    "teacher-capability-brier-v3": {
+        "teacher_presence_weight": 0.5,
+        "capability_presence_weight": 0.3,
+        "amount_weight": 0.2,
+        "zero_guess_score": 50.0,
+    },
+}
+TEACHER_PRESENCE_WEIGHT = 0.5
+CAPABILITY_PRESENCE_WEIGHT = 0.3
+AMOUNT_WEIGHT = 0.2
+ZERO_GUESS_SCORE = 50.0
 THRESHOLD_MULTIPLIERS = (1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16)
 
 
@@ -48,12 +65,13 @@ class Amount(TypedDict):
 type Cell = float | Amount
 type Matrix = dict[Capability, dict[str, Cell]]
 type Normalized = dict[str, Matrix]
-type Predictions = dict[ModelID, dict[Capability, dict[ModelID, Prediction]]]
+type StudentPrediction = dict[ModelID, Probability | dict[ModelID, Prediction]]
+type Predictions = dict[ModelID, StudentPrediction]
 type Truth = dict[ModelID, dict[Capability, dict[ModelID, Nonnegative]]]
 
 
 class Submission(RootModel[Predictions]):
-    """Missing capabilities and teachers predict zero."""
+    """A teacher-wide probability fills capabilities without an explicit forecast."""
 
 
 class Student(WireModel):
@@ -72,6 +90,8 @@ class Challenge(WireModel):
     token_scale_m: Annotated[float, Field(strict=True, ge=1e-9, le=1e9)]
     students: dict[ModelID, Student]
     truth: Truth
+    families: dict[ModelID, ModelID] | None = None
+    retired_teachers: frozenset[ModelID] = frozenset()
 
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
@@ -79,7 +99,11 @@ class Challenge(WireModel):
             raise ValueError("The challenge needs both public and private students")
         if self.truth.keys() != self.students.keys():
             raise ValueError("Truth must cover exactly the configured students")
+        if self.families is not None and self.families.keys() != self.students.keys():
+            raise ValueError("The family map must cover exactly the configured students")
         for student_id, student in self.students.items():
+            if self.retired_teachers.intersection(student.teachers):
+                raise ValueError("A retired teacher cannot be a candidate")
             truth = self.truth[student_id]
             if truth.keys() != set(CAPABILITIES):
                 raise ValueError("Truth must cover all four capabilities for each student")
@@ -103,48 +127,71 @@ class Challenge(WireModel):
             "cooldown_seconds": COOLDOWN_SECONDS,
         }
 
-    def fingerprint(self) -> str:
-        # Preserve the persisted fingerprint format without publishing scoring parameters.
+    def fingerprint(self, *, scoring_version: str = SCORING_VERSION) -> str:
+        # Keep the prior fingerprint settings so the store can recognize the same challenge.
+        if scoring_version == SCORING_VERSION:
+            weights = {
+                "teacher_presence_weight": TEACHER_PRESENCE_WEIGHT,
+                "capability_presence_weight": CAPABILITY_PRESENCE_WEIGHT,
+                "amount_weight": AMOUNT_WEIGHT,
+                "zero_guess_score": ZERO_GUESS_SCORE,
+            }
+        else:
+            weights = LEGACY_SCORING[scoring_version]
         manifest = {
             **self.manifest(),
+            # Preserve stored fingerprints across changes to admission timing.
+            "cooldown_seconds": 30 * 60,
             "scoring": {
-                "version": SCORING_VERSION,
+                "version": scoring_version,
                 "token_scale_m": self.token_scale_m,
                 "default_variance": self.default_variance,
-                "presence_weight": PRESENCE_WEIGHT,
                 "amount_thresholds_m": self.thresholds,
+                **weights,
             },
         }
 
         payload = {"manifest": manifest, "truth": self.truth}
+        if scoring_version == SCORING_VERSION and self.families is not None:
+            payload["families"] = self.families
+        if self.retired_teachers:
+            payload["retired_teachers"] = sorted(self.retired_teachers)
         return hashlib.sha256(canonical_json(payload).encode()).hexdigest()
 
     def normalize(self, submission: Submission, *, public_only: bool = False) -> Normalized:
         predictions = submission.root
-        required = {
-            student_id
-            for student_id, student in self.students.items()
-            if not public_only or student.split == "public"
-        }
-        missing = required - predictions.keys()
-        if missing or predictions.keys() - self.students.keys():
-            scope = "all public" if public_only else "all"
-            message = f"Use student IDs from /v1/challenge and include {scope} students."
+        if predictions.keys() - self.students.keys():
+            raise ValueError("Use student IDs from /v1/challenge.")
+        if public_only:
+            if not any(self.students[student].split == "public" for student in predictions):
+                raise ValueError("Include at least one public student for a dry run.")
+        else:
+            missing = self.students.keys() - predictions.keys()
             if missing:
-                message += f" Missing: {', '.join(sorted(missing)[:5])}."
-            raise ValueError(message)
+                raise ValueError(
+                    "Use student IDs from /v1/challenge and include all students."
+                    f" Missing: {', '.join(sorted(missing)[:5])}."
+                )
         result: Normalized = {}
         for student_id, values in predictions.items():
             student = self.students[student_id]
             result[student_id] = {}
-            allowed_teachers = set(student.teachers)
+            accepted_teachers = set(student.teachers) | self.retired_teachers
+            teacher_wide = {key: value for key, value in values.items() if isinstance(value, float)}
+            capability_specific = {
+                key: value for key, value in values.items() if isinstance(value, dict)
+            }
+            if teacher_wide.keys() - accepted_teachers:
+                raise ValueError(f"Invalid teacher-wide prediction for {student_id}.")
+            if capability_specific.keys() - set(CAPABILITIES):
+                raise ValueError(f"Use capability keys for detailed forecasts for {student_id}.")
             for capability in CAPABILITIES:
-                teachers = values.get(capability, {})
-                if teachers.keys() - allowed_teachers:
+                teachers = capability_specific.get(capability, {})
+                if teachers.keys() - accepted_teachers:
                     raise ValueError(f"Invalid teacher for {student_id} / {capability}.")
                 cells: dict[str, Cell] = {}
                 for teacher in student.teachers:
-                    prediction = teachers.get(teacher, 0.0)
+                    prediction = teachers.get(teacher, teacher_wide.get(teacher, 0.0))
                     # Adding zero canonicalizes signed zeros while preserving all positive finite values.
                     if isinstance(prediction, Gaussian):
                         amount: Amount = {"mean": prediction.mean + 0.0}
